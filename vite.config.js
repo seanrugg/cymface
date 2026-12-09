@@ -1,6 +1,21 @@
 import react from '@vitejs/plugin-react'
 import { defineConfig, loadEnv } from 'vite'
+import { createReadStream, existsSync } from 'node:fs'
+import { join, normalize } from 'node:path'
 import { hermesGuard } from './tools/hermes-guard.js'
+
+// The speech worker loads ONNX Runtime's .mjs/.wasm from /ort at runtime. The
+// dev server refuses to let code import files from public/, so serve /ort
+// as plain static files ahead of Vite's transforms (preview/build already do).
+function serveOrt(req, res, next) {
+  const rel = normalize(decodeURIComponent((req.url || '').split('?')[0])).replace(/^([/\\])+/, '')
+  const file = join(process.cwd(), 'public', 'ort', rel)
+  if (rel.includes('..') || !existsSync(file)) return next()
+  res.setHeader('Content-Type', file.endsWith('.wasm') ? 'application/wasm' : 'text/javascript')
+  res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp')
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
+  createReadStream(file).pipe(res)
+}
 
 // The browser calls same-origin `/hermes/...`; this server forwards it to the
 // Hermes API server and adds `Authorization: Bearer <HERMES_API_KEY>`.
@@ -43,7 +58,10 @@ export default defineConfig(({ mode }) => {
       react(),
       {
         name: 'cymface-hermes-guard',
-        configureServer: (server) => void server.middlewares.use('/hermes', hermesGuard),
+        configureServer: (server) => {
+          server.middlewares.use('/hermes', hermesGuard)
+          server.middlewares.use('/ort', serveOrt)
+        },
         configurePreviewServer: (server) => void server.middlewares.use('/hermes', hermesGuard),
       },
     ],
