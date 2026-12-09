@@ -1,122 +1,169 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import './App.css'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import Scene from './components/Scene'
+import { faceStore, useFaceStore, SKINS } from './store/useFaceStore.js'
+import { createConversation } from './lib/conversation.js'
+import { Speaker, pickLocalVoice } from './lib/speech.js'
+import { checkHealth } from './lib/hermes.js'
+import { drive } from './lib/drive.js'
+import { useMicLevel } from './hooks/useMicLevel.js'
 
-function App() {
-  const [count, setCount] = useState(0)
+// One speaker and conversation for the page's lifetime.
+const speaker = new Speaker({ drive, ttsEnabled: () => faceStore.getState().tts })
+const conversation = createConversation({ store: faceStore, speaker })
 
-  return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.jsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
+const STATE_LABEL = { idle: 'Idle', listening: 'Listening', thinking: 'Thinking', speaking: 'Speaking' }
 
-      <div className="ticks"></div>
-
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
-  )
+function useLocalVoiceName() {
+  const [name, setName] = useState(null)
+  useEffect(() => {
+    const synth = globalThis.speechSynthesis
+    if (!synth) return
+    const update = () => setName(pickLocalVoice(synth.getVoices())?.name ?? null)
+    update()
+    synth.addEventListener?.('voiceschanged', update)
+    return () => synth.removeEventListener?.('voiceschanged', update)
+  }, [])
+  return name
 }
 
-export default App
+export default function App() {
+  const s = useFaceStore((x) => x)
+  const [draft, setDraft] = useState('')
+  const inputRef = useRef(null)
+  const voice = useLocalVoiceName()
+  const busy = s.state === 'thinking' || s.state === 'speaking'
+
+  const onMicError = useCallback((msg) => faceStore.getState().set({ error: msg, mic: false }), [])
+  useMicLevel(s.mic, onMicError)
+
+  // Hermes reachability, polled.
+  useEffect(() => {
+    let alive = true
+    const poll = async () => {
+      const ok = await checkHealth()
+      if (alive) faceStore.getState().set({ online: ok })
+    }
+    poll()
+    const id = setInterval(poll, 15000)
+    return () => {
+      alive = false
+      clearInterval(id)
+    }
+  }, [])
+
+  // "Listening" while the user is composing or the mic is on, and Hermes is not busy.
+  useEffect(() => {
+    const st = faceStore.getState()
+    if (busy) return
+    const listening = s.mic || draft.trim().length > 0
+    if (listening && st.state === 'idle') st.set({ state: 'listening' })
+    if (!listening && st.state === 'listening') st.set({ state: 'idle' })
+  }, [draft, s.mic, busy])
+
+  const submit = (e) => {
+    e?.preventDefault()
+    if (!draft.trim()) return
+    conversation.send(draft)
+    setDraft('')
+  }
+
+  const lastAssistant = [...s.transcript].reverse().find((m) => m.role === 'assistant')
+  const captionText = s.caption || (s.state === 'idle' ? lastAssistant?.text ?? '' : '')
+
+  return (
+    <div className="app">
+      <main className="stage">
+        <Scene />
+        <div className="badge" title="Rendered persona; answers come from the model named here">
+          <span className={`dot ${s.online === null ? '' : s.online ? 'ok' : 'down'}`} aria-hidden="true" />
+          Hermes Agent · {s.online === null ? 'checking' : s.online ? 'connected' : 'not reachable'}
+        </div>
+        <div className="caption" role="region" aria-label="Captions">
+          <p aria-live="polite">{captionText}</p>
+        </div>
+      </main>
+
+      <aside className="panel" aria-label="Conversation">
+        <p className="status" role="status">
+          <strong>{STATE_LABEL[s.state]}</strong>
+          {s.activity && <> — {s.activity}</>}
+        </p>
+        {s.error && (
+          <p className="error" role="alert">
+            {s.error}
+          </p>
+        )}
+
+        <ol className="transcript" aria-label="Transcript">
+          {s.transcript.map((m, i) => (
+            <li key={i} className={m.role}>
+              <span className="who">{m.role === 'user' ? 'You' : 'Hermes'}</span>
+              {m.text}
+            </li>
+          ))}
+          {s.streamingText && (
+            <li className="assistant pending">
+              <span className="who">Hermes</span>
+              {s.streamingText}
+            </li>
+          )}
+        </ol>
+
+        <form onSubmit={submit} className="compose">
+          <label htmlFor="msg" className="sr-only">
+            Message to Hermes
+          </label>
+          <textarea
+            id="msg"
+            ref={inputRef}
+            rows={3}
+            value={draft}
+            placeholder="Ask Hermes… (Enter to send, Shift+Enter for a new line)"
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) submit(e)
+            }}
+          />
+          <div className="row">
+            <button type="submit" disabled={!draft.trim()}>
+              Send
+            </button>
+            <button type="button" onClick={() => conversation.stop()} disabled={!busy}>
+              Stop
+            </button>
+          </div>
+        </form>
+
+        <fieldset className="settings">
+          <legend>Appearance and audio</legend>
+          <label>
+            Skin
+            <select value={s.skin} onChange={(e) => s.set({ skin: e.target.value })}>
+              {Object.entries(SKINS).map(([id, k]) => (
+                <option key={id} value={id}>
+                  {k.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Cymatic style
+            <select value={s.cymaticStyle} onChange={(e) => s.set({ cymaticStyle: Number(e.target.value) })}>
+              <option value={0}>Fluid</option>
+              <option value={1}>Crystalline</option>
+              <option value={2}>Mixed</option>
+            </select>
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={s.tts} onChange={(e) => s.set({ tts: e.target.checked })} />
+            Speak replies {voice ? `(on-device voice: ${voice})` : '(no on-device voice found; captions only)'}
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={s.mic} onChange={(e) => s.set({ mic: e.target.checked })} />
+            Microphone reactive while listening (visual only, not sent anywhere)
+          </label>
+        </fieldset>
+      </aside>
+    </div>
+  )
+}
