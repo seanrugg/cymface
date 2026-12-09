@@ -1,0 +1,103 @@
+// Builds an animatable face from MediaPipe's canonical face mesh (Apache 2.0,
+// 468 vertices with UVs; see src/assets/mesh/LICENSE-MEDIAPIPE).
+// The mesh is unrigged, so motion comes from per-vertex weights that the
+// vertex shader reads: aJaw (how much a vertex follows the jaw) and aBlink
+// (how far an upper-lid vertex travels down). The triangles that close the
+// mouth are removed so the jaw can open.
+
+// Landmark indices (0-based), from MediaPipe's face mesh topology.
+export const INNER_LIP_UPPER = [78, 191, 80, 81, 82, 13, 312, 311, 310, 415, 308]
+export const INNER_LIP_LOWER = [95, 88, 178, 87, 14, 317, 402, 318, 324]
+const UPPER_LID_L = [246, 161, 160, 159, 158, 157, 173]
+const UPPER_LID_R = [466, 388, 387, 386, 385, 384, 398]
+const LID_CREASE_L = [247, 30, 29, 27, 28, 56, 190]
+const LID_CREASE_R = [467, 260, 259, 257, 258, 286, 414]
+const LOWER_LID_L = [33, 7, 163, 144, 145, 153, 154, 155, 133]
+const LOWER_LID_R = [263, 249, 390, 373, 374, 380, 381, 382, 362]
+
+/**
+ * Parse the canonical OBJ into indexed arrays. Requires each `v` to map to a
+ * single `vt` (true for this asset) so vertices stay shared and normals smooth.
+ */
+export function parseFaceOBJ(text) {
+  const pos = []
+  const uv = []
+  const faces = []
+  for (const line of text.split('\n')) {
+    const p = line.trim().split(/\s+/)
+    if (p[0] === 'v') pos.push(+p[1], +p[2], +p[3])
+    else if (p[0] === 'vt') uv.push(+p[1], +p[2])
+    else if (p[0] === 'f') faces.push(p.slice(1).map((q) => q.split('/').map((n) => parseInt(n, 10) - 1)))
+  }
+  const n = pos.length / 3
+  const uvs = new Float32Array(n * 2)
+  const seen = new Int32Array(n).fill(-1)
+  const indices = []
+  for (const f of faces) {
+    if (f.length !== 3) throw new Error(`Expected triangles, got ${f.length}-gon`)
+    for (const [vi, ti] of f) {
+      if (seen[vi] !== -1 && seen[vi] !== ti) throw new Error(`Vertex ${vi} maps to more than one UV`)
+      seen[vi] = ti
+      uvs[vi * 2] = uv[ti * 2]
+      uvs[vi * 2 + 1] = uv[ti * 2 + 1]
+    }
+    indices.push(f[0][0], f[1][0], f[2][0])
+  }
+  return { positions: new Float32Array(pos), uvs, indices, vertexCount: n }
+}
+
+/** Remove triangles whose three corners are all on the inner lip line (the closed mouth). */
+export function openMouth(indices) {
+  const lip = new Set([...INNER_LIP_UPPER, ...INNER_LIP_LOWER])
+  const out = []
+  for (let i = 0; i < indices.length; i += 3) {
+    const a = indices[i], b = indices[i + 1], c = indices[i + 2]
+    if (lip.has(a) && lip.has(b) && lip.has(c)) continue
+    out.push(a, b, c)
+  }
+  return out
+}
+
+const smoothstep = (e0, e1, x) => {
+  const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)))
+  return t * t * (3 - 2 * t)
+}
+
+/** Per-vertex jaw and blink weights. Positions are in the OBJ's units (cm). */
+export function rigWeights(positions, vertexCount) {
+  const jaw = new Float32Array(vertexCount)
+  const blink = new Float32Array(vertexCount)
+  const lowerLip = new Set(INNER_LIP_LOWER)
+  const upperLip = new Set(INNER_LIP_UPPER)
+  for (let i = 0; i < vertexCount; i++) {
+    const x = positions[i * 3]
+    const y = positions[i * 3 + 1]
+    // Below the mouth line follows the jaw; fade out toward the ears.
+    let w = smoothstep(-4.1, -5.0, y) * (1 - smoothstep(4.8, 7.2, Math.abs(x)))
+    if (lowerLip.has(i)) w = Math.max(w, 0.85)
+    if (upperLip.has(i)) w = 0
+    jaw[i] = w
+  }
+  // Each upper-lid vertex drops to the lower-lid point nearest in x, so the eye
+  // closes fully in the middle and only slightly at the corners.
+  const X = (i) => positions[i * 3]
+  const Y = (i) => positions[i * 3 + 1]
+  const nearestX = (i, set) => set.reduce((best, j) => (Math.abs(X(j) - X(i)) < Math.abs(X(best) - X(i)) ? j : best))
+  const rigLid = (upper, lower, crease) => {
+    for (const i of upper) blink[i] = Math.max(0, Y(i) - Y(nearestX(i, lower)))
+    for (const i of crease) blink[i] = blink[nearestX(i, upper)] * 0.45
+  }
+  rigLid(UPPER_LID_L, LOWER_LID_L, LID_CREASE_L)
+  rigLid(UPPER_LID_R, LOWER_LID_R, LID_CREASE_R)
+  // Eye glow: 1 on the lid rings, so the triangles between them light up.
+  const eye = new Float32Array(vertexCount)
+  for (const i of [...UPPER_LID_L, ...LOWER_LID_L, ...UPPER_LID_R, ...LOWER_LID_R]) eye[i] = 1
+  return { jaw, blink, eye }
+}
+
+/** Everything the renderer needs, as plain typed arrays (no three.js dependency). */
+export function buildFace(objText) {
+  const { positions, uvs, indices, vertexCount } = parseFaceOBJ(objText)
+  const { jaw, blink, eye } = rigWeights(positions, vertexCount)
+  return { positions, uvs, indices: openMouth(indices), jaw, blink, eye, vertexCount }
+}
