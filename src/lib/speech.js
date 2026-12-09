@@ -8,7 +8,10 @@
 // It is not viseme-accurate. A TTS that returns visemes (e.g. HeadTTS/Kokoro)
 // can replace this class later; the controller only needs enqueue/drain/cancel.
 
+import { wordShapes, wordDuration } from './visemes.js'
+
 const WORDS_PER_SEC = 2.7
+const clock = () => (typeof performance !== 'undefined' ? performance.now() : Date.now()) / 1000
 
 // Open the page with ?debug to log speech events to the console.
 const DEBUG = typeof location !== 'undefined' && new URLSearchParams(location.search).has('debug')
@@ -44,6 +47,13 @@ export class Speaker {
     this.generation = 0
     this.waiters = []
     this.current = null // keeps the utterance referenced (Chrome GCs it otherwise and onend never fires)
+  }
+
+  /** Publish the word being spoken so the face can shape the mouth. */
+  sayWord(word) {
+    this.drive.speechPulse = 1
+    this.drive.word = { shapes: wordShapes(word), duration: wordDuration(word), t0: clock() }
+    this.drive.wordSerial++
   }
 
   voice() {
@@ -115,16 +125,21 @@ export class Speaker {
       u.lang = voice.lang
       this.current = u
       let gotBoundary = false
-      const words = sentence.split(/\s+/).length
+      const wordList = sentence.split(/\s+/).filter(Boolean)
+      const words = wordList.length
+      let fallbackIdx = 0
       // Safety net: some engines drop onend. Resolve after a generous estimate.
       const guard = this.timers.setTimeout(done, (words / WORDS_PER_SEC) * 2000 + 3000)
       // Engines that emit no boundary events still get mouth motion.
       const fallback = this.timers.setInterval(() => {
-        if (!gotBoundary) this.drive.speechPulse = 0.8
+        if (!gotBoundary && fallbackIdx < wordList.length) this.sayWord(wordList[fallbackIdx++])
       }, 1000 / WORDS_PER_SEC)
-      u.onboundary = () => {
+      u.onboundary = (e) => {
+        if (e?.name && e.name !== 'word') return
         gotBoundary = true
-        this.drive.speechPulse = 1
+        const at = e?.charIndex ?? 0
+        const word = sentence.slice(at).match(/^[\p{L}\p{N}'’-]+/u)?.[0] ?? ''
+        if (word) this.sayWord(word)
       }
       u.onend = () => (debug('end', sentence), done())
       u.onerror = (e) => (debug('error', e.error, sentence), done())
@@ -148,8 +163,8 @@ export class Speaker {
       const step = () => {
         if (gen !== this.generation) return resolve()
         if (i >= words.length) return this.timers.setTimeout(resolve, 250)
-        this.drive.speechPulse = 1
-        const ms = (1000 / WORDS_PER_SEC) * Math.min(2, Math.max(0.6, words[i].length / 5))
+        this.sayWord(words[i])
+        const ms = Math.max(wordDuration(words[i]) * 1000 + 90, 1000 / WORDS_PER_SEC)
         i++
         this.timers.setTimeout(step, ms)
       }
