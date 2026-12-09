@@ -10,6 +10,10 @@
 
 const WORDS_PER_SEC = 2.7
 
+// Open the page with ?debug to log speech events to the console.
+const DEBUG = typeof location !== 'undefined' && new URLSearchParams(location.search).has('debug')
+const debug = (...a) => DEBUG && console.log('[cymface speech]', ...a)
+
 export function pickLocalVoice(voices, lang = 'en') {
   const local = voices.filter((v) => v.localService)
   return (
@@ -45,6 +49,18 @@ export class Speaker {
   voice() {
     if (!this.synth) return null
     return pickLocalVoice(this.synth.getVoices?.() ?? [])
+  }
+
+  /**
+   * Call from a user gesture (the Send click). Safari only allows speech that
+   * started from a gesture; one silent utterance there unlocks the rest.
+   */
+  unlock() {
+    if (this.unlocked || !this.synth || !this.ttsEnabled()) return
+    const u = new SpeechSynthesisUtterance(' ')
+    u.volume = 0
+    this.synth.speak(u)
+    this.unlocked = true
   }
 
   enqueue(sentence) {
@@ -85,7 +101,11 @@ export class Speaker {
     const voice = this.ttsEnabled() ? this.voice() : null
     await (voice ? this.speakTTS(sentence, voice) : this.speakTimed(sentence))
     if (gen !== this.generation) return // cancelled mid-sentence
-    this.next()
+    // Start the next sentence in a fresh task, not inside the previous
+    // utterance's onend: Safari/WebKit can silently drop a speak() made there.
+    this.timers.setTimeout(() => {
+      if (gen === this.generation) this.next()
+    }, 60)
   }
 
   speakTTS(sentence, voice) {
@@ -106,13 +126,16 @@ export class Speaker {
         gotBoundary = true
         this.drive.speechPulse = 1
       }
-      u.onend = done
-      u.onerror = done
+      u.onend = () => (debug('end', sentence), done())
+      u.onerror = (e) => (debug('error', e.error, sentence), done())
       function done() {
         clearTimeout(guard)
         clearInterval(fallback)
         resolve()
       }
+      // A previous utterance can leave Safari's engine stuck in "speaking"; clear it.
+      if (this.synth.speaking || this.synth.pending) this.synth.cancel()
+      debug('speak', sentence)
       this.synth.speak(u)
     })
   }
