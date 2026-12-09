@@ -9,12 +9,15 @@
     "preview": "vite preview",
     "lint": "oxlint",
     "test": "vitest run",
-    "mock:hermes": "node tools/mock-hermes.mjs"
+    "mock:hermes": "node tools/mock-hermes.mjs",
+    "models": "node tools/fetch-models.mjs"
   },
   "dependencies": {
+    "@huggingface/transformers": "^3.8.1",
     "@react-three/drei": "^10.7.9",
     "@react-three/fiber": "^9.8.2",
     "@types/three": "^0.187.0",
+    "kokoro-js": "^1.2.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "three": "^0.187.0",
@@ -30,5 +33,9 @@
   },
   "engines": {
     "node": ">=20.19"
+  },
+  "overrides": {
+    "tar": "^8.1.6",
+    "sharp": "^0.35.6"
   }
 }

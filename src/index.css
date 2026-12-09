@@ -95,3 +95,12 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .hud .bar span { display: block; height: 100%; transition: width 0.12s linear; }
 .hud .note { grid-column: 2 / 4; font-family: ui-monospace, Menlo, monospace; font-size: 0.72rem; color: var(--text); }
 @media (max-width: 860px) { .hud { display: none; } }
+
+.listen {
+  width: 100%; padding: 10px; font-weight: 600;
+  background: transparent; color: var(--text); border: 1px solid var(--border);
+}
+.listen.on { background: #13302b; border-color: #2fd5c4; color: #bff5ee; }
+.live { margin-left: 8px; color: #ff6b6b; font-weight: 600; }
+.hint { margin: 0; font-size: 0.8rem; color: var(--muted); }
+.settings input[type='range'] { width: 100%; }

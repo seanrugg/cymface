@@ -1,12 +1,13 @@
-// Sentence queue that speaks with the browser's speech synthesis, restricted
-// to voices that run on the device (`localService`). Remote voices send the
-// text to a vendor's cloud, which won't pass on a government network, so they
-// are never used. With no local voice (or TTS off) the queue still "speaks"
-// on a timer so the face and captions behave the same.
+// Sentence queue that speaks each sentence of Hermes' reply.
 //
-// Mouth motion is procedural: each word boundary kicks drive.speechPulse.
-// It is not viseme-accurate. A TTS that returns visemes (e.g. HeadTTS/Kokoro)
-// can replace this class later; the controller only needs enqueue/drain/cancel.
+// Engines, best first:
+//   1. Kokoro (on-device neural voice, in a worker). Each sentence is
+//      synthesized as soon as it is queued, so the next one is ready while the
+//      current one plays. The mouth follows the real audio level, with words
+//      spread over the clip's actual length.
+//   2. The browser's speech synthesis, restricted to voices that run on the
+//      device (`localService`); remote voices send text to a vendor's cloud.
+//   3. A timer, so the face and captions still work with no voice at all.
 
 import { wordShapes, wordDuration } from './visemes.js'
 
@@ -17,13 +18,18 @@ const clock = () => (typeof performance !== 'undefined' ? performance.now() : Da
 const DEBUG = typeof location !== 'undefined' && new URLSearchParams(location.search).has('debug')
 const debug = (...a) => DEBUG && console.log('[cymface speech]', ...a)
 
-export function pickLocalVoice(voices, lang = 'en') {
-  const local = voices.filter((v) => v.localService)
-  return (
-    local.find((v) => v.default && v.lang?.startsWith(lang)) ??
-    local.find((v) => v.lang?.startsWith(lang)) ??
-    null
-  )
+// macOS ships "(Premium)" and "(Enhanced)" voices that sound far better than
+// the defaults; prefer them when no voice is chosen.
+const quality = (v) => (/premium/i.test(v.name) ? 3 : /enhanced/i.test(v.name) ? 2 : v.default ? 1 : 0)
+
+/** On-device voices for a language, best first. */
+export function localVoices(voices, lang = 'en') {
+  return voices.filter((v) => v.localService && v.lang?.startsWith(lang)).sort((a, b) => quality(b) - quality(a))
+}
+
+export function pickLocalVoice(voices, lang = 'en', preferredName) {
+  const local = localVoices(voices, lang)
+  return local.find((v) => v.name === preferredName) ?? local[0] ?? null
 }
 
 export class Speaker {
@@ -35,7 +41,20 @@ export class Speaker {
    * @param {(sentence: string) => void} [o.onSentence]  called as each sentence starts
    * @param {() => void} [o.onIdle]                       called when the queue empties
    */
-  constructor({ drive, synth = globalThis.speechSynthesis ?? null, ttsEnabled = () => true, onSentence, onIdle, timers = globalThis }) {
+  constructor({
+    drive,
+    synth = globalThis.speechSynthesis ?? null,
+    ttsEnabled = () => true,
+    onSentence,
+    onIdle,
+    timers = globalThis,
+    kokoro = null, // { synthesize(text, voice, speed), ready('tts') }
+    player = null, // { play(samples, rate) -> Promise, stop(), level() }
+    config = () => ({ engine: 'kokoro', voice: 'af_heart', speed: 1, systemVoice: '' }),
+  }) {
+    this.kokoro = kokoro
+    this.player = player
+    this.config = config
     this.drive = drive
     this.synth = synth
     this.ttsEnabled = ttsEnabled
@@ -50,15 +69,19 @@ export class Speaker {
   }
 
   /** Publish the word being spoken so the face can shape the mouth. */
-  sayWord(word) {
+  sayWord(word, duration = wordDuration(word)) {
     this.drive.speechPulse = 1
-    this.drive.word = { shapes: wordShapes(word), duration: wordDuration(word), t0: clock() }
+    this.drive.word = { shapes: wordShapes(word), duration, t0: clock() }
     this.drive.wordSerial++
   }
 
   voice() {
     if (!this.synth) return null
-    return pickLocalVoice(this.synth.getVoices?.() ?? [])
+    return pickLocalVoice(this.synth.getVoices?.() ?? [], 'en', this.config().systemVoice)
+  }
+
+  useKokoro() {
+    return this.ttsEnabled() && this.config().engine === 'kokoro' && !!this.kokoro?.ready('tts') && !!this.player
   }
 
   /**
@@ -74,7 +97,16 @@ export class Speaker {
   }
 
   enqueue(sentence) {
-    this.queue.push(sentence)
+    const item = { sentence, audio: null }
+    if (this.useKokoro()) {
+      const { voice, speed } = this.config()
+      // Start synthesis now; it runs while earlier sentences play.
+      item.audio = this.kokoro.synthesize(sentence, voice, speed).catch((e) => {
+        debug('kokoro failed', e.message)
+        return null
+      })
+    }
+    this.queue.push(item)
     if (!this.busy) this.next()
   }
 
@@ -88,10 +120,12 @@ export class Speaker {
     this.generation++
     this.queue = []
     this.synth?.cancel?.()
+    this.player?.stop()
     this.finish()
   }
 
   finish() {
+    if (this.busy) this.drive.speakEndedAt = clock() * 1000
     this.busy = false
     this.current = null
     this.drive.speaking = false
@@ -103,19 +137,47 @@ export class Speaker {
 
   async next() {
     const gen = this.generation
-    const sentence = this.queue.shift()
-    if (sentence === undefined) return this.finish()
+    const item = this.queue.shift()
+    if (item === undefined) return this.finish()
+    const { sentence } = item
     this.busy = true
+    const clip = item.audio ? await item.audio : null
+    if (gen !== this.generation) return // cancelled while synthesizing
     this.drive.speaking = true
     this.onSentence?.(sentence)
-    const voice = this.ttsEnabled() ? this.voice() : null
-    await (voice ? this.speakTTS(sentence, voice) : this.speakTimed(sentence))
+    if (clip) {
+      await this.speakClip(sentence, clip)
+    } else {
+      const voice = this.ttsEnabled() ? this.voice() : null
+      await (voice ? this.speakTTS(sentence, voice) : this.speakTimed(sentence))
+    }
     if (gen !== this.generation) return // cancelled mid-sentence
     // Start the next sentence in a fresh task, not inside the previous
     // utterance's onend: Safari/WebKit can silently drop a speak() made there.
     this.timers.setTimeout(() => {
       if (gen === this.generation) this.next()
     }, 60)
+  }
+
+  /** Play a synthesized clip; spread the words over its real length. */
+  async speakClip(sentence, { audio, sampleRate }) {
+    const words = sentence.split(/\s+/).filter(Boolean)
+    const total = audio.length / sampleRate
+    const weights = words.map((w) => w.replace(/[^\p{L}\p{N}]/gu, '').length + 2)
+    const sum = weights.reduce((a, b) => a + b, 0) || 1
+    const timers = []
+    let at = 0.05 // the model leaves a little lead-in
+    const span = Math.max(0.1, total - 0.15)
+    words.forEach((w, i) => {
+      const dur = (weights[i] / sum) * span
+      timers.push(this.timers.setTimeout(() => this.sayWord(w, dur * 0.95), at * 1000))
+      at += dur
+    })
+    this.drive.levelFn = () => this.player.level()
+    debug('play', sentence, `${total.toFixed(2)}s`)
+    await this.player.play(audio, sampleRate)
+    timers.forEach((t) => clearTimeout(t))
+    this.drive.levelFn = null
   }
 
   speakTTS(sentence, voice) {

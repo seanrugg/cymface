@@ -43,8 +43,14 @@ export function createFaceStore(initial = {}) {
     error: '',
     skin: 'hermes',
     cymaticStyle: 0, // 0 fluid, 1 crystalline, 2 mixed
-    tts: true,
-    mic: false,
+    tts: true, // speak replies
+    engine: 'kokoro', // 'kokoro' (natural, on-device) | 'system' (macOS voices)
+    kokoroVoice: 'af_heart',
+    speed: 1,
+    systemVoice: '', // '' = best on-device voice
+    listen: false, // always-listening mode
+    hearing: '', // '', 'speech', 'transcribing'
+    models: { tts: { state: 'idle' }, stt: { state: 'idle' } },
     online: null, // null = unknown
     tone: 'neutral', // tone of the sentence being spoken (see TONE_STYLE)
     toneAt: 0, // performance.now() when tone was set
