@@ -68,6 +68,8 @@ export default function FaceMesh() {
       open = v.open
       wide = v.wide
       round = v.round
+      // With real audio, loudness gates the mouth: closed in pauses, wider on stress.
+      if (drive.levelFn) open = Math.min(1, open * (0.25 + drive.levelFn() * 1.8))
     }
     a.jaw = damp(a.jaw, open, 28, dt)
     a.wide = damp(a.wide, wide, 22, dt)

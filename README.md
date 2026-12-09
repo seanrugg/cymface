@@ -62,6 +62,7 @@ Requires Node 20.19+ (or 22.12+) and Hermes Agent.
    ```
    git clone https://github.com/seanrugg/cymface.git && cd cymface
    npm ci
+   npm run models                 # speech models, once (~170 MB); add -- --gpu for the faster WebGPU set (~+530 MB)
    cp .env.example .env.local     # set HERMES_API_KEY to the same value as API_SERVER_KEY
    npm run dev                    # http://127.0.0.1:5173
    ```
@@ -92,18 +93,29 @@ Hermes' API gives full agent access, terminal included. cymface keeps that conta
 - **Limit:** any local process on the Mac can call the proxy. On a shared
   machine, treat a running cymface server like the key itself.
 
-## Speech
+## Voice: talking and listening
 
-Replies are spoken with the browser's speech synthesis, **on-device voices only**
-(`localService`). Voices that send text to a vendor's cloud (e.g. Chrome's
-"Google" voices) are never used. If no local voice is found, captions still
-play on a timer and the face still animates. Safari and Chrome on macOS see the
-system voices (Settings → Accessibility → Spoken Content to add more).
+Everything runs on the Mac, in a background worker in the browser. Models
+load from `public/models` (downloaded once by `npm run models`); nothing is
+sent anywhere.
 
-Mouth shapes come from the spelling of each word as the voice reaches it, so
-they read as speech but are not phoneme-accurate.
-`src/lib/speech.js` is the seam for a viseme-capable local TTS such as
-HeadTTS/Kokoro.
+- **Voice (text to speech):** Kokoro-82M, a natural neural voice, with nine
+  voices to choose from and a speed control. Each sentence is synthesized as
+  soon as Hermes finishes writing it, while the previous one plays. The mouth
+  follows the real audio. If Kokoro isn't ready, cymface falls back to a macOS
+  voice (on-device only, best "Premium"/"Enhanced" voice first; add voices in
+  System Settings → Accessibility → Spoken Content → System Voice → Manage
+  Voices).
+- **Listening (speech to text):** turn on **Listening mode** and just talk.
+  cymface detects when you start and stop speaking, transcribes with Whisper
+  (base.en), and sends it to Hermes. It stops listening while Hermes thinks
+  or speaks, so it never transcribes itself. Turn it off and the microphone is
+  released (the macOS mic indicator goes off).
+- With `npm run models -- --gpu` and a WebGPU browser, both models run on the
+  GPU; otherwise on CPU (WASM). The panel shows which.
+
+For faster, more real-time speech using local servers (whisper.cpp, HeadTTS),
+see [docs/local-speech-servers.md](docs/local-speech-servers.md).
 
 ## Accessibility (508)
 
@@ -135,10 +147,17 @@ npm run build
 | `src/components/Brain.jsx` | Renders the brain; maps Hermes activity to regions |
 | `src/components/BrainHud.jsx` | Text panel of region activity |
 | `src/shaders/FaceShader.js` | Jaw, blink, cymatics, lighting, neural filaments |
+| `src/lib/speech.worker.js` | Kokoro and Whisper, off the main thread |
+| `src/lib/speech.js` | Sentence queue: Kokoro, system voice, or timed |
+| `src/lib/audio.js` | Playback level meter; microphone listener |
+| `src/lib/vad.js` | Voice activity detection, resampling, Whisper phantom filter |
+| `tools/fetch-models.mjs` | Downloads models and the WASM runtime for offline use |
 | `tools/hermes-guard.js` | Proxy guard |
 | `tools/mock-hermes.mjs` | Hermes stand-in for testing |
 
 ## Credits
 
 Face mesh: MediaPipe canonical face model, Apache 2.0
-(`src/assets/mesh/LICENSE-MEDIAPIPE`).
+(`src/assets/mesh/LICENSE-MEDIAPIPE`). Speech: Kokoro-82M (Apache 2.0) via
+kokoro-js, Whisper base.en (MIT) via transformers.js; downloaded by
+`npm run models`, not stored in the repo.

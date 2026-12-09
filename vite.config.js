@@ -8,6 +8,11 @@ import { hermesGuard } from './tools/hermes-guard.js'
 // Hermes' API gives full agent access (including terminal), so the guard in
 // tools/hermes-guard.js only lets this page's own requests through, and only
 // to the chat, models and health endpoints.
+const ISOLATION = {
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Cross-Origin-Embedder-Policy': 'require-corp',
+}
+
 export default defineConfig(({ mode }) => {
   const env = { ...loadEnv(mode, process.cwd(), ''), ...process.env }
   const target = env.HERMES_URL || 'http://127.0.0.1:8642'
@@ -42,8 +47,12 @@ export default defineConfig(({ mode }) => {
         configurePreviewServer: (server) => void server.middlewares.use('/hermes', hermesGuard),
       },
     ],
-    server: { host: '127.0.0.1', port: 5173, strictPort: true, proxy },
-    preview: { host: '127.0.0.1', port: 4173, strictPort: true, proxy },
+    // Cross-origin isolation lets the speech models use multithreaded WASM.
+    // Safe here: every asset is served from this origin.
+    server: { host: '127.0.0.1', port: 5173, strictPort: true, proxy, headers: ISOLATION },
+    preview: { host: '127.0.0.1', port: 4173, strictPort: true, proxy, headers: ISOLATION },
+    worker: { format: 'es' },
+    optimizeDeps: { exclude: ['onnxruntime-web'] },
     build: { chunkSizeWarningLimit: 1500 }, // three.js; served locally, size is not a concern
     test: { environment: 'node' },
   }
