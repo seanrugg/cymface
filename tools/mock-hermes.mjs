@@ -14,9 +14,10 @@ const KEY = process.env.MOCK_HERMES_KEY || 'dev-key'
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 const REPLY =
-  'Copy that. I checked the workspace and the build is green. ' +
-  'The face should now move its jaw while I speak, blink on its own, and glow violet while I think. ' +
-  'Captions appear under the face for every sentence.'
+  'Great news, the build passed and everything works. ' +
+  'Unfortunately the deploy step failed with a permissions error. ' +
+  'I might be wrong, but it probably depends on the runner config. ' +
+  'Do you want me to check the logs?'
 
 const server = http.createServer(async (req, res) => {
   if (req.url === '/health' || req.url === '/v1/health') return json(res, 200, { status: 'ok' })
@@ -39,6 +40,7 @@ const server = http.createServer(async (req, res) => {
       return res.end()
     }
     chunk({ role: 'assistant' })
+    await sleep(Number(process.env.MOCK_HERMES_THINK_MS || 1500)) // model prefill
     for (const w of ['Checking ', 'the ', 'workspace...']) {
       chunk({ reasoning_content: w })
       await sleep(120)

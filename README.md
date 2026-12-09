@@ -1,9 +1,19 @@
 # cymface
 
 A face for Hermes Agent. A 3D face (MediaPipe's canonical face mesh) that
-thinks, speaks and listens in step with a local Hermes Agent: it tilts and
-glows while Hermes reasons or runs tools, opens its jaw per spoken word, blinks
-on its own, and captions every sentence.
+thinks, speaks and listens in step with a local Hermes Agent:
+
+- **Neural layer:** ~140 neurons wired across the face fire in real time.
+  Reasoning tokens excite the forehead, tool calls the temples, spoken words
+  the mouth. Spikes travel along the connections; the network is busy while
+  Hermes thinks and quiet at rest.
+- **Mouth:** shaped per letter of each spoken word (open, spread, rounded).
+- **Eyes:** iris and pupil with saccades; look up and away while thinking,
+  hold your gaze while speaking or listening. Natural and double blinks.
+- **Tone:** each sentence is read for tone (positive, concerned, uncertain,
+  curious, excited, neutral), which sets color, smile or frown, brows and head
+  tilt. The tone is also shown as text in the status line.
+- Captions for every sentence.
 
 Everything runs on the machine: no CDN assets, no cloud TTS, no telemetry.
 
@@ -75,7 +85,8 @@ Replies are spoken with the browser's speech synthesis, **on-device voices only*
 play on a timer and the face still animates. Safari and Chrome on macOS see the
 system voices (Settings → Accessibility → Spoken Content to add more).
 
-Lip motion is procedural (word pulses + syllable wobble), not phoneme-accurate.
+Mouth shapes come from the spelling of each word as the voice reaches it, so
+they read as speech but are not phoneme-accurate.
 `src/lib/speech.js` is the seam for a viseme-capable local TTS such as
 HeadTTS/Kokoro.
 
@@ -101,7 +112,11 @@ npm run build
 | `src/lib/sentences.js` | Splits the token stream into speakable sentences |
 | `src/lib/conversation.js` | Hermes stream → face state machine |
 | `src/lib/speech.js` | Sentence queue, on-device TTS, timed fallback |
-| `src/lib/faceMesh.js` | Parses the mesh, opens the mouth, jaw/blink/eye weights |
+| `src/lib/faceMesh.js` | Parses the mesh, opens the mouth, jaw/blink/eye/brow/corner weights |
+| `src/lib/neural.js` | Spiking network over the face surface |
+| `src/lib/visemes.js` | Letter-driven mouth shapes per word |
+| `src/lib/affect.js` | Per-sentence tone (local word list; a display cue, not a classifier) |
+| `src/components/NeuralNet.jsx` | Renders neurons, connections and spikes |
 | `src/shaders/FaceShader.js` | Jaw, blink, cymatics, lighting, neural filaments |
 | `tools/hermes-guard.js` | Proxy guard |
 | `tools/mock-hermes.mjs` | Hermes stand-in for testing |

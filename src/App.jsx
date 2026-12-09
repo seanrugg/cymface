@@ -1,15 +1,32 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Scene from './components/Scene'
-import { faceStore, useFaceStore, SKINS } from './store/useFaceStore.js'
+import { faceStore, useFaceStore, SKINS, TONE_STYLE } from './store/useFaceStore.js'
 import { createConversation } from './lib/conversation.js'
 import { Speaker, pickLocalVoice } from './lib/speech.js'
 import { checkHealth } from './lib/hermes.js'
-import { drive } from './lib/drive.js'
+import { drive, stimulate } from './lib/drive.js'
 import { useMicLevel } from './hooks/useMicLevel.js'
 
 // One speaker and conversation for the page's lifetime.
 const speaker = new Speaker({ drive, ttsEnabled: () => faceStore.getState().tts })
-const conversation = createConversation({ store: faceStore, speaker })
+// Hermes events light up regions of the neural layer: input arriving (eyes),
+// reasoning (forehead), tool calls (temples), errors (everywhere).
+const onEvent = (type) => {
+  if (type === 'send') {
+    stimulate('vision', 5, 1.4)
+    stimulate('frontal', 3)
+  } else if (type === 'reasoning') {
+    stimulate('frontal', 2)
+  } else if (type === 'tool') {
+    stimulate('temporal', 8, 1.5)
+    stimulate('frontal', 3)
+  } else if (type === 'content') {
+    stimulate('frontal', 1)
+  } else if (type === 'error') {
+    for (const r of ['frontal', 'temporal', 'speech', 'vision']) stimulate(r, 4, 1.5)
+  }
+}
+const conversation = createConversation({ store: faceStore, speaker, onEvent })
 
 const STATE_LABEL = { idle: 'Idle', listening: 'Listening', thinking: 'Thinking', speaking: 'Speaking' }
 
@@ -88,6 +105,7 @@ export default function App() {
         <p className="status" role="status">
           <strong>{STATE_LABEL[s.state]}</strong>
           {s.activity && <> — {s.activity}</>}
+          {s.state === 'speaking' && <> · tone: {TONE_STYLE[s.tone]?.label ?? s.tone}</>}
         </p>
         {s.error && (
           <p className="error" role="alert">

@@ -4,14 +4,22 @@
 
 import { streamChat } from './hermes.js'
 import { SentenceSplitter } from './sentences.js'
+import { readTone } from './affect.js'
 
-export function createConversation({ store, speaker, stream = streamChat, maxTurns = 20, systemPrompt }) {
+const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now())
+
+/**
+ * @param {(type: 'send'|'reasoning'|'tool'|'content'|'error', detail?: any) => void} [onEvent]
+ *   Fired for each Hermes event; the face uses it to stimulate the neural layer.
+ */
+export function createConversation({ store, speaker, stream = streamChat, maxTurns = 20, systemPrompt, onEvent = () => {} }) {
   let controller = null
   let streaming = false
   const history = [] // OpenAI-format messages; chat completions is stateless
 
   // Speaker callbacks keep state in sync with what is audible.
-  speaker.onSentence = (sentence) => store.getState().set({ state: 'speaking', caption: sentence })
+  speaker.onSentence = (sentence) =>
+    store.getState().set({ state: 'speaking', caption: sentence, tone: readTone(sentence).tone, toneAt: now() })
   speaker.onIdle = () => {
     const s = store.getState()
     if (streaming) s.set({ state: 'thinking', caption: '' })
@@ -35,6 +43,7 @@ export function createConversation({ store, speaker, stream = streamChat, maxTur
       transcript: [...s.transcript, { role: 'user', text }],
     })
 
+    onEvent('send', text)
     const splitter = new SentenceSplitter()
     let reply = ''
     streaming = true
@@ -42,6 +51,7 @@ export function createConversation({ store, speaker, stream = streamChat, maxTur
       const messages = systemPrompt ? [{ role: 'system', content: systemPrompt }, ...trimmed()] : trimmed()
       for await (const ev of stream({ messages, signal: ac.signal })) {
         if (controller !== ac) return
+        if (ev.type !== 'done') onEvent(ev.type, ev)
         if (ev.type === 'reasoning') store.getState().set({ activity: 'Reasoning' })
         else if (ev.type === 'tool') store.getState().set({ activity: `Using ${ev.name}` })
         else if (ev.type === 'content') {
@@ -58,7 +68,8 @@ export function createConversation({ store, speaker, stream = streamChat, maxTur
       streaming = false
       if (err.name === 'AbortError' || controller !== ac) return
       speaker.cancel()
-      store.getState().set({ state: 'idle', activity: '', caption: '', error: err.message })
+      onEvent('error', err)
+      store.getState().set({ state: 'idle', activity: '', caption: '', error: err.message, tone: 'concerned', toneAt: now() })
     } finally {
       if (controller === ac) {
         streaming = false

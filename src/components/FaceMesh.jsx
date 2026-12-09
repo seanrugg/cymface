@@ -5,82 +5,136 @@ import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import objText from '../assets/mesh/canonical_face_model.obj?raw'
 import { buildFace } from '../lib/faceMesh.js'
+import { visemeAt } from '../lib/visemes.js'
 import { drive } from '../lib/drive.js'
-import { faceStore, SKINS, STATE_COLORS } from '../store/useFaceStore.js'
+import { faceStore, SKINS, STATE_COLORS, TONE_STYLE, STATE_EXPRESSION } from '../store/useFaceStore.js'
 import { createFaceUniforms, vertexShader, fragmentShader } from '../shaders/FaceShader.js'
+import NeuralNet from './NeuralNet.jsx'
 
 const reducedMotion = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
+const TONE_HOLD = 8 // seconds the last tone stays on the face after speaking
 
-function buildGeometry() {
-  const f = buildFace(objText)
+function buildGeometry(f) {
   const g = new THREE.BufferGeometry()
   g.setAttribute('position', new THREE.BufferAttribute(f.positions, 3))
   g.setAttribute('uv', new THREE.BufferAttribute(f.uvs, 2))
   g.setAttribute('aJaw', new THREE.BufferAttribute(f.jaw, 1))
   g.setAttribute('aBlink', new THREE.BufferAttribute(f.blink, 1))
   g.setAttribute('aEye', new THREE.BufferAttribute(f.eye, 1))
+  g.setAttribute('aEyeLocal', new THREE.BufferAttribute(f.eyeLocal, 2))
+  g.setAttribute('aCorner', new THREE.BufferAttribute(f.corner, 1))
+  g.setAttribute('aBrow', new THREE.BufferAttribute(f.brow, 1))
+  g.setAttribute('aBrowInner', new THREE.BufferAttribute(f.browInner, 1))
   g.setIndex(f.indices)
   g.computeVertexNormals()
   return g
 }
 
 const damp = (cur, target, rate, dt) => cur + (target - cur) * (1 - Math.exp(-rate * dt))
+const rand = (a, b) => a + Math.random() * (b - a)
 
 export default function FaceMesh() {
   const group = useRef()
-  const geometry = useMemo(() => buildGeometry(), [])
+  const face = useMemo(() => buildFace(objText), [])
+  const geometry = useMemo(() => buildGeometry(face), [face])
+  const normals = geometry.attributes.normal.array
   const uniforms = useMemo(() => createFaceUniforms(), [])
-  const anim = useRef({ jaw: 0, amp: 0, thinking: 0, blink: 0, nextBlink: 2, blinkStart: -1 })
+  const anim = useRef({
+    jaw: 0, wide: 0, round: 0, smile: 0, brow: 0, concern: 0, tilt: 0, amp: 0,
+    blink: 0, nextBlink: 2, blinkStart: -1, doubleBlink: false,
+    gaze: new THREE.Vector2(), gazeTarget: new THREE.Vector2(), nextSaccade: 0,
+  })
   const tmpColor = useMemo(() => new THREE.Color(), [])
 
   useFrame(({ clock }, rawDt) => {
     const dt = Math.min(rawDt, 0.1)
     const t = clock.getElapsedTime()
-    // Read the store directly: no React re-render per frame.
-    const { state, skin, cymaticStyle } = faceStore.getState()
+    const now = performance.now() / 1000
+    const { state, skin, cymaticStyle, tone, toneAt } = faceStore.getState()
     const a = anim.current
+    const u = uniforms
     const sk = SKINS[skin] ?? SKINS.hermes
 
-    // Mouth: word pulses decay; a syllable wobble rides on top while speaking.
-    drive.speechPulse *= Math.exp(-dt * 7)
-    const jawTarget = drive.speaking ? 0.1 + 0.9 * drive.speechPulse * (0.55 + 0.45 * Math.abs(Math.sin(t * 13))) : 0
-    a.jaw = damp(a.jaw, jawTarget, 22, dt)
+    // --- Mood: the spoken sentence's tone, held briefly after speaking; otherwise the working state.
+    const toneLive = state === 'speaking' || (state === 'idle' && now - toneAt / 1000 < TONE_HOLD)
+    const toneStyle = TONE_STYLE[toneLive ? tone : 'neutral'] ?? TONE_STYLE.neutral
+    const expr = STATE_EXPRESSION[state] ?? toneStyle
+    const color = STATE_COLORS[state] ?? toneStyle.color
 
-    // Blink every 2.5–6 s, 160 ms each.
+    // --- Mouth: letter-driven shapes for the word being spoken.
+    drive.speechPulse *= Math.exp(-dt * 6)
+    let open = 0, wide = 0, round = 0
+    if (drive.speaking && drive.word) {
+      const v = visemeAt(drive.word.shapes, drive.word.duration, now - drive.word.t0)
+      open = v.open
+      wide = v.wide
+      round = v.round
+    }
+    a.jaw = damp(a.jaw, open, 28, dt)
+    a.wide = damp(a.wide, wide, 22, dt)
+    a.round = damp(a.round, round, 22, dt)
+
+    // --- Expression.
+    a.smile = damp(a.smile, expr.smile, 4, dt)
+    a.brow = damp(a.brow, expr.brow + drive.speechPulse * 0.12, 6, dt) // brows lift on stressed words
+    a.concern = damp(a.concern, expr.concern, 4, dt)
+    a.tilt = damp(a.tilt, expr.tilt, 2.5, dt)
+
+    // --- Blink: more often while thinking; sometimes a double blink.
     if (t >= a.nextBlink) {
       a.blinkStart = t
-      a.nextBlink = t + 2.5 + Math.random() * 3.5
+      a.doubleBlink = Math.random() < 0.2
+      a.nextBlink = t + (state === 'thinking' ? rand(1.2, 3) : rand(2.5, 6))
     }
-    const bt = (t - a.blinkStart) / 0.16
-    a.blink = bt >= 0 && bt <= 1 ? Math.sin(bt * Math.PI) : 0
+    const bt = (t - a.blinkStart) / 0.15
+    a.blink = bt >= 0 && bt <= 1 ? Math.sin(bt * Math.PI) : a.doubleBlink && bt > 1.4 && bt <= 2.4 ? Math.sin((bt - 1.4) * Math.PI) : 0
 
-    const ampTarget = reducedMotion
-      ? 0
-      : state === 'speaking' ? 0.25 + a.jaw * 0.9
+    // --- Gaze: saccades. Thinking looks up and away; speaking and listening hold the viewer.
+    if (t >= a.nextSaccade) {
+      if (state === 'thinking') {
+        a.gazeTarget.set(Math.random() < 0.5 ? -0.55 : 0.5, rand(0.35, 0.6))
+        a.nextSaccade = t + rand(1.2, 2.8)
+      } else if (state === 'speaking' || state === 'listening') {
+        a.gazeTarget.set(rand(-0.15, 0.15), rand(-0.08, 0.12))
+        a.nextSaccade = t + rand(0.6, 1.8)
+      } else {
+        a.gazeTarget.set(rand(-0.45, 0.45), rand(-0.2, 0.3))
+        a.nextSaccade = t + rand(1, 3.5)
+      }
+    }
+    a.gaze.x = damp(a.gaze.x, a.gazeTarget.x, 30, dt)
+    a.gaze.y = damp(a.gaze.y, a.gazeTarget.y, 30, dt)
+
+    // --- Cymatics.
+    const ampTarget = reducedMotion ? 0
+      : state === 'speaking' ? 0.2 + a.jaw * 0.6
       : state === 'listening' ? Math.min(1, drive.micLevel * 4) * 0.8
-      : state === 'thinking' ? 0.2 + 0.1 * Math.sin(t * 2.0)
-      : 0.04
+      : state === 'thinking' ? 0.12 + 0.08 * Math.sin(t * 2.0)
+      : 0.03
     a.amp = damp(a.amp, ampTarget, 6, dt)
-    a.thinking = damp(a.thinking, state === 'thinking' ? 1 : state === 'speaking' ? 0.3 : 0, 3, dt)
 
-    const u = uniforms
     u.uTime.value = t
     u.uJaw.value = a.jaw
+    u.uWide.value = a.wide
+    u.uRound.value = a.round
+    u.uSmile.value = a.smile
+    u.uBrow.value = a.brow
+    u.uConcern.value = a.concern
     u.uBlink.value = a.blink
+    u.uGaze.value.copy(a.gaze)
+    u.uEyeGlow.value = 1 + drive.speechPulse * 0.35 + (state === 'thinking' ? 0.25 * Math.sin(t * 5) : 0)
     u.uAmp.value = a.amp
     u.uStyle.value = cymaticStyle
-    u.uThinking.value = a.thinking
     u.uBase.value.lerp(tmpColor.set(sk.base), 1 - Math.exp(-4 * dt))
     u.uRim.value.lerp(tmpColor.set(sk.rim), 1 - Math.exp(-4 * dt))
-    u.uStateColor.value.lerp(tmpColor.set(STATE_COLORS[state] ?? sk.accent), 1 - Math.exp(-5 * dt))
+    u.uStateColor.value.lerp(tmpColor.set(color), 1 - Math.exp(-3 * dt))
 
-    // Head: idle drift, a tilt while thinking, small nods on stressed words.
+    // --- Head: drift, mood tilt, nods on stressed words, a lean while thinking.
     const g = group.current
     if (g && !reducedMotion) {
-      const tilt = state === 'thinking' ? 0.12 : 0
-      g.rotation.y = damp(g.rotation.y, Math.sin(t * 0.31) * 0.12, 2, dt)
-      g.rotation.z = damp(g.rotation.z, tilt + Math.sin(t * 0.23) * 0.03, 2, dt)
-      g.rotation.x = damp(g.rotation.x, Math.sin(t * 0.27) * 0.05 - drive.speechPulse * 0.04, 6, dt)
+      g.rotation.y = damp(g.rotation.y, Math.sin(t * 0.31) * 0.12 + a.gaze.x * 0.08, 2, dt)
+      g.rotation.z = damp(g.rotation.z, a.tilt + Math.sin(t * 0.23) * 0.03, 2, dt)
+      g.rotation.x = damp(g.rotation.x, Math.sin(t * 0.27) * 0.05 - drive.speechPulse * 0.05 - (state === 'thinking' ? 0.06 : 0), 6, dt)
       g.scale.setScalar(0.13 * (1 + Math.sin(t * 1.1) * 0.006)) // breathing
     }
   })
@@ -88,14 +142,12 @@ export default function FaceMesh() {
   return (
     <group ref={group} scale={0.13}>
       {/* Mesh units are cm; center the face on the origin. */}
-      <mesh geometry={geometry} position={[0, 0.57, -2.5]}>
-        <shaderMaterial
-          uniforms={uniforms}
-          vertexShader={vertexShader}
-          fragmentShader={fragmentShader}
-          side={THREE.DoubleSide}
-        />
-      </mesh>
+      <group position={[0, 0.57, -2.5]}>
+        <mesh geometry={geometry}>
+          <shaderMaterial uniforms={uniforms} vertexShader={vertexShader} fragmentShader={fragmentShader} side={THREE.DoubleSide} />
+        </mesh>
+        <NeuralNet face={face} normals={normals} uniforms={uniforms} />
+      </group>
     </group>
   )
 }

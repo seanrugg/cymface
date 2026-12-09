@@ -92,12 +92,58 @@ export function rigWeights(positions, vertexCount) {
   // Eye glow: 1 on the lid rings, so the triangles between them light up.
   const eye = new Float32Array(vertexCount)
   for (const i of [...UPPER_LID_L, ...LOWER_LID_L, ...UPPER_LID_R, ...LOWER_LID_R]) eye[i] = 1
-  return { jaw, blink, eye }
+
+  // Eye-local coordinates (unit ≈ half the eye's width) so the fragment
+  // shader can draw an iris and pupil that move with gaze.
+  const eyeLocal = new Float32Array(vertexCount * 2)
+  const eyeFrame = (ring, outer, inner) => {
+    const cx = ring.reduce((s, i) => s + X(i), 0) / ring.length
+    const cy = ring.reduce((s, i) => s + Y(i), 0) / ring.length
+    return { cx, cy, hw: Math.abs(X(outer) - X(inner)) / 2 }
+  }
+  const eL = eyeFrame([...UPPER_LID_L, ...LOWER_LID_L], 33, 133)
+  const eR = eyeFrame([...UPPER_LID_R, ...LOWER_LID_R], 263, 362)
+  for (let i = 0; i < vertexCount; i++) {
+    const e = X(i) < 0 ? eL : eR
+    eyeLocal[i * 2] = (X(i) - e.cx) / e.hw
+    eyeLocal[i * 2 + 1] = (Y(i) - e.cy) / e.hw
+  }
+
+  // Expression weights: Gaussian falloff around landmarks.
+  const gauss = (i, anchors, sigma) => {
+    let best = 0
+    for (const a of anchors) {
+      const dx = X(i) - X(a), dy = Y(i) - Y(a), dz = positions[i * 3 + 2] - positions[a * 3 + 2]
+      best = Math.max(best, Math.exp(-(dx * dx + dy * dy + dz * dz) / (2 * sigma * sigma)))
+    }
+    return best
+  }
+  const corner = new Float32Array(vertexCount) // signed: + right corner, − left corner
+  const brow = new Float32Array(vertexCount)
+  const browInner = new Float32Array(vertexCount)
+  for (let i = 0; i < vertexCount; i++) {
+    corner[i] = Math.sign(X(i)) * gauss(i, [X(i) < 0 ? 61 : 291], 1.1)
+    brow[i] = gauss(i, X(i) < 0 ? BROW_L : BROW_R, 0.9)
+    browInner[i] = gauss(i, X(i) < 0 ? [107, 66] : [336, 296], 0.8)
+    if (upperLip.has(i) || lowerLip.has(i)) corner[i] *= 0.6 // keep the lip line coherent
+  }
+  return { jaw, blink, eye, eyeLocal, corner, brow, browInner }
+}
+
+const BROW_L = [70, 63, 105, 66, 107]
+const BROW_R = [300, 293, 334, 296, 336]
+
+/** Landmarks the neural-net stimulation regions are anchored on. */
+export const REGION_ANCHORS = {
+  frontal: [151, 9, 108, 337], // forehead: reasoning
+  temporal: [234, 454, 127, 356], // sides: tool use
+  speech: [13, 14, 61, 291, 17], // mouth: speaking
+  vision: [159, 386, 6], // eyes / bridge: listening
 }
 
 /** Everything the renderer needs, as plain typed arrays (no three.js dependency). */
 export function buildFace(objText) {
   const { positions, uvs, indices, vertexCount } = parseFaceOBJ(objText)
-  const { jaw, blink, eye } = rigWeights(positions, vertexCount)
-  return { positions, uvs, indices: openMouth(indices), jaw, blink, eye, vertexCount }
+  const rig = rigWeights(positions, vertexCount)
+  return { positions, uvs, indices: openMouth(indices), ...rig, vertexCount }
 }
