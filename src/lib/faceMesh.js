@@ -133,13 +133,6 @@ export function rigWeights(positions, vertexCount) {
 const BROW_L = [70, 63, 105, 66, 107]
 const BROW_R = [300, 293, 334, 296, 336]
 
-/** Landmarks the neural-net stimulation regions are anchored on. */
-export const REGION_ANCHORS = {
-  frontal: [151, 9, 108, 337], // forehead: reasoning
-  temporal: [234, 454, 127, 356], // sides: tool use
-  speech: [13, 14, 61, 291, 17], // mouth: speaking
-  vision: [159, 386, 6], // eyes / bridge: listening
-}
 
 /** Everything the renderer needs, as plain typed arrays (no three.js dependency). */
 export function buildFace(objText) {

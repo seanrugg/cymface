@@ -79,3 +79,19 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .settings label.check { flex-direction: row; align-items: flex-start; gap: 8px; }
 
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+.hud {
+  position: absolute; top: 52px; left: 12px; width: 230px;
+  padding: 8px 10px; border-radius: 8px;
+  background: rgba(10, 10, 16, 0.72); border: 1px solid var(--border);
+  font-size: 0.8rem; color: var(--muted); pointer-events: none;
+}
+.hud-title { margin: 0 0 4px; font-size: 0.75rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; }
+.hud ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
+.hud li { display: grid; grid-template-columns: 10px 78px 1fr; align-items: center; gap: 6px; }
+.hud li.active .name { color: var(--text); font-weight: 600; }
+.hud .swatch { width: 10px; height: 10px; border-radius: 50%; }
+.hud .bar { height: 6px; border-radius: 3px; background: #1f1f2a; overflow: hidden; }
+.hud .bar span { display: block; height: 100%; transition: width 0.12s linear; }
+.hud .note { grid-column: 2 / 4; font-family: ui-monospace, Menlo, monospace; font-size: 0.72rem; color: var(--text); }
+@media (max-width: 860px) { .hud { display: none; } }

@@ -3,10 +3,25 @@
 A face for Hermes Agent. A 3D face (MediaPipe's canonical face mesh) that
 thinks, speaks and listens in step with a local Hermes Agent:
 
-- **Neural layer:** ~140 neurons wired across the face fire in real time.
-  Reasoning tokens excite the forehead, tool calls the temples, spoken words
-  the mouth. Spikes travel along the connections; the network is busy while
-  Hermes thinks and quiet at rest.
+- **Brain behind the face:** ~420 neurons inside the head, seen through
+  translucent skin, in seven colored regions that light up for what Hermes is
+  doing. An Activity panel names the same thing in text.
+
+  | Region | Lights up for |
+  |---|---|
+  | Reasoning (violet) | thinking, planning, model prefill |
+  | Language (cyan) | reply text streaming |
+  | Speech (gold) | each spoken word |
+  | Action (orange) | terminal, code, file writes (tool name shown) |
+  | Perception (green) | your message, file reads, search, web |
+  | Memory (pink) | memory, skills, session recall |
+  | Autonomic (blue) | idle background |
+
+- **Cymatic skin:** Chladni figures (the patterns sand makes on a vibrating
+  plate) glow on the skin and displace it. The pattern changes with each mouth
+  shape while speaking, shimmers while thinking, and follows the mic while
+  listening. Fluid morphs smoothly; Crystalline snaps to whole modes; Mixed
+  adds a ripple from the mouth.
 - **Mouth:** shaped per letter of each spoken word (open, spread, rounded).
 - **Eyes:** iris and pupil with saccades; look up and away while thinking,
   hold your gaze while speaking or listening. Natural and double blinks.
@@ -113,10 +128,12 @@ npm run build
 | `src/lib/conversation.js` | Hermes stream → face state machine |
 | `src/lib/speech.js` | Sentence queue, on-device TTS, timed fallback |
 | `src/lib/faceMesh.js` | Parses the mesh, opens the mouth, jaw/blink/eye/brow/corner weights |
-| `src/lib/neural.js` | Spiking network over the face surface |
+| `src/lib/brain.js` | Brain volume behind the face, regions, tool → region map |
+| `src/lib/neural.js` | Spiking network simulation |
 | `src/lib/visemes.js` | Letter-driven mouth shapes per word |
 | `src/lib/affect.js` | Per-sentence tone (local word list; a display cue, not a classifier) |
-| `src/components/NeuralNet.jsx` | Renders neurons, connections and spikes |
+| `src/components/Brain.jsx` | Renders the brain; maps Hermes activity to regions |
+| `src/components/BrainHud.jsx` | Text panel of region activity |
 | `src/shaders/FaceShader.js` | Jaw, blink, cymatics, lighting, neural filaments |
 | `tools/hermes-guard.js` | Proxy guard |
 | `tools/mock-hermes.mjs` | Hermes stand-in for testing |
