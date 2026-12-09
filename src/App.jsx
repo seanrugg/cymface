@@ -63,6 +63,7 @@ export default function App() {
   const submit = (e) => {
     e?.preventDefault()
     if (!draft.trim()) return
+    speaker.unlock() // must run inside the click/keypress, before any await
     conversation.send(draft)
     setDraft('')
   }
