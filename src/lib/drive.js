@@ -7,10 +7,15 @@ export const drive = {
   micLevel: 0, // 0..1 RMS from the optional microphone
   word: null, // { shapes, duration, t0 } for the word being spoken (see visemes.js)
   wordSerial: 0, // increments per spoken word
-  stimuli: [], // [{ region, count, strength }] queued for the neural layer
+  stimuli: [], // [{ region, count, strength, note }] queued for the brain
+  // Read by the activity panel: 0..1 firing level per region, and what lit it.
+  brain: { level: {}, note: {} },
 }
 
-/** Queue neural stimulus for a face region (see REGION_ANCHORS). Bounded. */
-export function stimulate(region, count = 2, strength = 1.2) {
-  if (drive.stimuli.length < 64) drive.stimuli.push({ region, count, strength })
+/**
+ * Queue stimulus for a brain region (see REGIONS in brain.js). `note` is shown
+ * next to the region in the activity panel, e.g. the tool name. Bounded.
+ */
+export function stimulate(region, count = 2, strength = 1.2, note) {
+  if (drive.stimuli.length < 64) drive.stimuli.push({ region, count, strength, note })
 }

@@ -5,25 +5,26 @@ import { createConversation } from './lib/conversation.js'
 import { Speaker, pickLocalVoice } from './lib/speech.js'
 import { checkHealth } from './lib/hermes.js'
 import { drive, stimulate } from './lib/drive.js'
+import { regionForTool, REGION_IDS } from './lib/brain.js'
+import BrainHud from './components/BrainHud.jsx'
 import { useMicLevel } from './hooks/useMicLevel.js'
 
 // One speaker and conversation for the page's lifetime.
 const speaker = new Speaker({ drive, ttsEnabled: () => faceStore.getState().tts })
-// Hermes events light up regions of the neural layer: input arriving (eyes),
-// reasoning (forehead), tool calls (temples), errors (everywhere).
-const onEvent = (type) => {
+// Hermes events light up brain regions (see REGIONS in lib/brain.js).
+const onEvent = (type, ev) => {
   if (type === 'send') {
-    stimulate('vision', 5, 1.4)
-    stimulate('frontal', 3)
+    stimulate('occipital', 8, 1.4, 'your message')
+    stimulate('prefrontal', 3)
   } else if (type === 'reasoning') {
-    stimulate('frontal', 2)
+    stimulate('prefrontal', 2)
   } else if (type === 'tool') {
-    stimulate('temporal', 8, 1.5)
-    stimulate('frontal', 3)
+    stimulate(regionForTool(ev?.name), 10, 1.5, ev?.name)
+    stimulate('prefrontal', 3)
   } else if (type === 'content') {
-    stimulate('frontal', 1)
+    stimulate('temporal', 2)
   } else if (type === 'error') {
-    for (const r of ['frontal', 'temporal', 'speech', 'vision']) stimulate(r, 4, 1.5)
+    for (const r of REGION_IDS) stimulate(r, 4, 1.5)
   }
 }
 const conversation = createConversation({ store: faceStore, speaker, onEvent })
@@ -96,6 +97,7 @@ export default function App() {
           <span className={`dot ${s.online === null ? '' : s.online ? 'ok' : 'down'}`} aria-hidden="true" />
           Hermes Agent · {s.online === null ? 'checking' : s.online ? 'connected' : 'not reachable'}
         </div>
+        <BrainHud />
         <div className="caption" role="region" aria-label="Captions">
           <p aria-live="polite">{captionText}</p>
         </div>

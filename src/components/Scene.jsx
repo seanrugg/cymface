@@ -11,7 +11,7 @@ export default function Scene() {
       <Canvas camera={{ position: [0, 0, 4.1], fov: 40 }} dpr={[1, 2]} gl={{ antialias: true }}>
         <color attach="background" args={['#050507']} />
         <FaceMesh />
-        <OrbitControls enableZoom={false} enablePan={false} minPolarAngle={Math.PI / 3} maxPolarAngle={(2 * Math.PI) / 3} minAzimuthAngle={-0.8} maxAzimuthAngle={0.8} />
+        <OrbitControls enableZoom={false} enablePan={false} minPolarAngle={Math.PI / 3} maxPolarAngle={(2 * Math.PI) / 3} minAzimuthAngle={-0.55} maxAzimuthAngle={0.55} />
       </Canvas>
     </div>
   )

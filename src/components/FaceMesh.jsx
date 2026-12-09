@@ -9,7 +9,7 @@ import { visemeAt } from '../lib/visemes.js'
 import { drive } from '../lib/drive.js'
 import { faceStore, SKINS, STATE_COLORS, TONE_STYLE, STATE_EXPRESSION } from '../store/useFaceStore.js'
 import { createFaceUniforms, vertexShader, fragmentShader } from '../shaders/FaceShader.js'
-import NeuralNet from './NeuralNet.jsx'
+import Brain from './Brain.jsx'
 
 const reducedMotion = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
 const TONE_HOLD = 8 // seconds the last tone stays on the face after speaking
@@ -37,10 +37,9 @@ export default function FaceMesh() {
   const group = useRef()
   const face = useMemo(() => buildFace(objText), [])
   const geometry = useMemo(() => buildGeometry(face), [face])
-  const normals = geometry.attributes.normal.array
   const uniforms = useMemo(() => createFaceUniforms(), [])
   const anim = useRef({
-    jaw: 0, wide: 0, round: 0, smile: 0, brow: 0, concern: 0, tilt: 0, amp: 0,
+    jaw: 0, wide: 0, round: 0, smile: 0, brow: 0, concern: 0, tilt: 0, amp: 0, chN: 2, chM: 3, chAmp: 0.2,
     blink: 0, nextBlink: 2, blinkStart: -1, doubleBlink: false,
     gaze: new THREE.Vector2(), gazeTarget: new THREE.Vector2(), nextSaccade: 0,
   })
@@ -105,13 +104,46 @@ export default function FaceMesh() {
     a.gaze.x = damp(a.gaze.x, a.gazeTarget.x, 30, dt)
     a.gaze.y = damp(a.gaze.y, a.gazeTarget.y, 30, dt)
 
-    // --- Cymatics.
-    const ampTarget = reducedMotion ? 0
-      : state === 'speaking' ? 0.2 + a.jaw * 0.6
-      : state === 'listening' ? Math.min(1, drive.micLevel * 4) * 0.8
-      : state === 'thinking' ? 0.12 + 0.08 * Math.sin(t * 2.0)
-      : 0.03
-    a.amp = damp(a.amp, ampTarget, 6, dt)
+    // --- Cymatics: Chladni mode numbers follow what the face is doing. While
+    // speaking each mouth shape sets a different pattern, the way different
+    // frequencies make different figures on a vibrating plate.
+    let n, m, amp, glow
+    if (state === 'speaking') {
+      n = 2 + a.jaw * 3 + a.wide * 2.5
+      m = 3 + a.round * 3.5 + a.jaw * 1.5
+      amp = 0.35 + a.jaw * 0.5
+      glow = 0.4 + drive.speechPulse * 0.5
+    } else if (state === 'thinking') {
+      n = 4 + Math.sin(t * 0.4) * 1.2
+      m = 6.5 + Math.cos(t * 0.33) * 1.5
+      amp = 0.3
+      glow = 0.4 + 0.1 * Math.sin(t * 3)
+    } else if (state === 'listening') {
+      n = 2 + drive.micLevel * 6
+      m = 4 + drive.micLevel * 3
+      amp = 0.15 + drive.micLevel * 2
+      glow = 0.3 + drive.micLevel * 2
+    } else {
+      n = 2 + Math.sin(t * 0.2) * 0.4
+      m = 3.4 + Math.cos(t * 0.17) * 0.4
+      amp = 0.08
+      glow = 0.18
+    }
+    if (cymaticStyle === 1) {
+      n = Math.round(n) // crystalline: snap to whole modes, crisp classic figures
+      m = Math.round(m)
+    }
+    if (Math.abs(m - n) < 1) m = n + 1 // n = m cancels to a blank plate
+    if (reducedMotion) {
+      n = 2
+      m = 3
+      amp = 0
+      glow = 0.18
+    }
+    a.chN = damp(a.chN, n, cymaticStyle === 1 ? 14 : 5, dt)
+    a.chM = damp(a.chM, m, cymaticStyle === 1 ? 14 : 5, dt)
+    a.amp = damp(a.amp, Math.min(1, amp), 6, dt)
+    a.chAmp = damp(a.chAmp, Math.min(1.2, glow), 6, dt)
 
     u.uTime.value = t
     u.uJaw.value = a.jaw
@@ -124,6 +156,9 @@ export default function FaceMesh() {
     u.uGaze.value.copy(a.gaze)
     u.uEyeGlow.value = 1 + drive.speechPulse * 0.35 + (state === 'thinking' ? 0.25 * Math.sin(t * 5) : 0)
     u.uAmp.value = a.amp
+    u.uChN.value = a.chN
+    u.uChM.value = a.chM
+    u.uChAmp.value = a.chAmp
     u.uStyle.value = cymaticStyle
     u.uBase.value.lerp(tmpColor.set(sk.base), 1 - Math.exp(-4 * dt))
     u.uRim.value.lerp(tmpColor.set(sk.rim), 1 - Math.exp(-4 * dt))
@@ -143,10 +178,11 @@ export default function FaceMesh() {
     <group ref={group} scale={0.13}>
       {/* Mesh units are cm; center the face on the origin. */}
       <group position={[0, 0.57, -2.5]}>
-        <mesh geometry={geometry}>
-          <shaderMaterial uniforms={uniforms} vertexShader={vertexShader} fragmentShader={fragmentShader} side={THREE.DoubleSide} />
+        {/* The brain draws first; the translucent skin is blended over it. */}
+        <Brain facePositions={face.positions} />
+        <mesh geometry={geometry} renderOrder={1}>
+          <shaderMaterial uniforms={uniforms} vertexShader={vertexShader} fragmentShader={fragmentShader} side={THREE.DoubleSide} transparent depthWrite />
         </mesh>
-        <NeuralNet face={face} normals={normals} uniforms={uniforms} />
       </group>
     </group>
   )

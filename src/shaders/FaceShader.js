@@ -1,4 +1,4 @@
-// Face material plus the GLSL rig shared with the neural overlay.
+// Face material (translucent skin with cymatics) and the brain shaders.
 //
 // Rig (vertex): jaw rotation, blink, mouth shape (wide / round), smile or
 // frown at the corners, brow raise and inner-brow concern/furrow. Every layer
@@ -17,8 +17,11 @@ export function createFaceUniforms() {
     uSmile: { value: 0 }, // −1 frown .. 1 smile
     uBrow: { value: 0 }, // brow raise 0..1
     uConcern: { value: 0 }, // −1 furrow .. 1 worried (inner brows up)
-    uAmp: { value: 0 },
-    uStyle: { value: 0 },
+    uAmp: { value: 0 }, // skin displacement 0..1
+    uStyle: { value: 0 }, // 0 fluid, 1 crystalline, 2 mixed
+    uChN: { value: 2 }, // Chladni mode numbers
+    uChM: { value: 3 },
+    uChAmp: { value: 0.2 }, // nodal-line glow
     uGaze: { value: new THREE.Vector2() },
     uEyeGlow: { value: 1 },
     uBase: { value: new THREE.Color('#14110c') },
@@ -57,19 +60,29 @@ export const rigChunk = /* glsl */ `
   }
 `
 
+// Chladni figure: the standing-wave pattern of a vibrating plate. Nodal lines
+// (where f = 0) are what sand collects on in a real cymatics demo. n and m
+// change with what the face is doing, so the pattern morphs with speech.
+const chladniChunk = /* glsl */ `
+  float chladni(vec3 p, float n, float m) {
+    vec2 q = vec2(p.x / 7.6, (p.y + 0.6) / 9.0);
+    const float PI = 3.14159265;
+    return cos(n * PI * q.x) * cos(m * PI * q.y) - cos(m * PI * q.x) * cos(n * PI * q.y);
+  }
+`
+
 export const vertexShader = /* glsl */ `
   ${rigChunk}
+  ${chladniChunk}
   attribute float aEye;
   attribute vec2 aEyeLocal;
-  uniform float uTime, uAmp, uStyle;
+  uniform float uTime, uAmp, uStyle, uChN, uChM;
   varying vec2 vUv;
   varying vec2 vEyeLocal;
   varying vec3 vNormalV;
   varying vec3 vViewPos;
-  varying float vDisp;
+  varying vec3 vMesh;
   varying float vEye;
-
-  float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123); }
 
   void main() {
     vUv = uv;
@@ -77,16 +90,12 @@ export const vertexShader = /* glsl */ `
     vEyeLocal = aEyeLocal;
     vec3 n = normal;
     vec3 p = rig(position, n);
+    vMesh = p;
 
-    // Cymatics: radial standing wave from the mouth (fluid) or quantized cells (crystalline).
-    float d = length(p.xy - vec2(0.0, -4.3));
-    float fluid = sin(d * 1.6 - uTime * 6.0) * cos(p.x * 0.9 + uTime * 1.3);
-    vec2 cell = floor(p.xy * 0.9);
-    float crystal = (step(0.5, hash(cell + floor(uTime * 4.0))) - 0.5) * 2.0;
-    float w = uStyle < 0.5 ? 0.0 : uStyle < 1.5 ? 1.0 : 0.5 + 0.5 * sin(uTime * 0.7);
-    float disp = mix(fluid, crystal, w) * uAmp * 0.2 * (1.0 - aEye);
-    p += n * disp;
-    vDisp = disp;
+    // The skin vibrates: antinodes of the Chladni pattern push out, nodes stay put.
+    float f = chladni(p, uChN, uChM);
+    if (uStyle > 1.5) f += 0.6 * sin(length(p.xy - vec2(0.0, -4.3)) * 1.4 - uTime * 5.0); // mixed: + ripple from the mouth
+    p += n * f * uAmp * 0.12 * (1.0 - aEye);
 
     vec4 mv = modelViewMatrix * vec4(p, 1.0);
     vViewPos = mv.xyz;
@@ -96,14 +105,15 @@ export const vertexShader = /* glsl */ `
 `
 
 export const fragmentShader = /* glsl */ `
-  uniform float uTime, uBlink, uEyeGlow;
+  ${chladniChunk}
+  uniform float uTime, uBlink, uEyeGlow, uChN, uChM, uChAmp, uStyle;
   uniform vec2 uGaze;
   uniform vec3 uBase, uRim, uStateColor;
   varying vec2 vUv;
   varying vec2 vEyeLocal;
   varying vec3 vNormalV;
   varying vec3 vViewPos;
-  varying float vDisp;
+  varying vec3 vMesh;
   varying float vEye;
 
   void main() {
@@ -114,18 +124,27 @@ export const fragmentShader = /* glsl */ `
     vec3 L = normalize(vec3(0.4, 0.6, 0.8));
     float diff = max(dot(N, L), 0.0) * 0.8 + 0.2;
     float spec = pow(max(dot(reflect(-L, N), V), 0.0), 32.0) * 0.45;
-    float fres = pow(1.0 - max(dot(N, V), 0.0), 3.0);
-    vec3 base = mix(uBase, uStateColor * 0.25, 0.18); // mood tints the skin slightly
+    float fres = pow(1.0 - max(dot(N, V), 0.0), 2.5);
+    vec3 base = mix(uBase, uStateColor * 0.25, 0.18);
     vec3 color = base * diff + mix(uRim, uStateColor, 0.35) * (spec + fres * 0.7);
 
-    // Faint membrane lines; the neurons themselves are a separate layer.
+    // Skin grid.
     float a = abs(fract(vUv.x * 18.0 + sin(vUv.y * 9.0) * 0.6) - 0.5);
     float b = abs(fract(vUv.y * 18.0 + sin(vUv.x * 9.0) * 0.6) - 0.5);
-    color += uStateColor * smoothstep(0.03, 0.0, min(a, b)) * 0.05;
+    float grid = smoothstep(0.03, 0.0, min(a, b));
+    color += uStateColor * grid * 0.1;
 
-    color += uStateColor * max(vDisp, 0.0) * 3.0; // light the cymatic crests
+    // Cymatics: glowing nodal lines of the Chladni pattern.
+    float f = chladni(vMesh, uChN, uChM);
+    if (uStyle > 1.5) f += 0.6 * sin(length(vMesh.xy - vec2(0.0, -4.3)) * 1.4 - uTime * 5.0);
+    float width = uStyle > 0.5 && uStyle < 1.5 ? 0.07 : 0.14; // crystalline: finer lines
+    float nodal = smoothstep(width, 0.0, abs(f)) * uChAmp;
+    color += mix(uStateColor, vec3(1.0), 0.25) * nodal * 1.3;
 
-    // Eyes: glowing sclera, iris ring and pupil that follow the gaze.
+    // Translucent skin: see the brain through the face, solid at the silhouette.
+    float alpha = clamp(0.3 + fres * 0.6 + grid * 0.25 + nodal * 0.5 + spec * 0.3, 0.0, 1.0);
+
+    // Eyes: glowing sclera, iris ring and pupil that follow the gaze. Opaque.
     float eyeMask = smoothstep(0.75, 1.0, vEye) * (1.0 - uBlink);
     vec2 e = vEyeLocal - uGaze * 0.38;
     float r = length(e * vec2(1.0, 1.15));
@@ -137,55 +156,56 @@ export const fragmentShader = /* glsl */ `
     eye = mix(eye, vec3(0.01), pupil);
     eye += vec3(catchLight) * 0.9;
     color = mix(color, eye, eyeMask);
+    alpha = mix(alpha, 1.0, smoothstep(0.75, 1.0, vEye));
 
-    gl_FragColor = vec4(color, 1.0);
+    gl_FragColor = vec4(color, alpha);
   }
 `
 
-// Neural overlay: neurons (points) and connections (lines), deformed by the
-// same rig and drawn additively.
-export const neuralPointVS = /* glsl */ `
-  ${rigChunk}
+// Brain behind the face: neurons (points), tracts (lines) and spikes, each
+// colored by region and drawn additively through the translucent skin.
+export const brainPointVS = /* glsl */ `
   attribute float aFlash;
-  uniform float uPixelRatio;
+  attribute vec3 aColor;
+  uniform float uPixelRatio, uSize;
   varying float vFlash;
+  varying vec3 vColor;
   void main() {
-    vec3 n = normal;
-    vec3 p = rig(position, n);
     vFlash = aFlash;
-    vec4 mv = modelViewMatrix * vec4(p, 1.0);
+    vColor = aColor;
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
     gl_Position = projectionMatrix * mv;
-    gl_PointSize = (4.0 + aFlash * 14.0) * uPixelRatio * (3.5 / -mv.z);
+    gl_PointSize = (uSize + aFlash * 16.0) * uPixelRatio * (3.5 / -mv.z);
   }
 `
-export const neuralPointFS = /* glsl */ `
-  uniform vec3 uColor;
+export const brainPointFS = /* glsl */ `
   uniform float uBaseline;
   varying float vFlash;
+  varying vec3 vColor;
   void main() {
     float d = length(gl_PointCoord - 0.5);
     float core = smoothstep(0.5, 0.0, d);
-    float a = core * core * (0.35 + uBaseline + vFlash * 1.6);
-    gl_FragColor = vec4(mix(uColor, vec3(1.0), vFlash * 0.5) * a, a);
+    float a = core * core * (uBaseline + vFlash * 1.8);
+    gl_FragColor = vec4(mix(vColor, vec3(1.0), vFlash * 0.45) * a, a);
   }
 `
-export const neuralLineVS = /* glsl */ `
-  ${rigChunk}
+export const brainLineVS = /* glsl */ `
   attribute float aGlow;
+  attribute vec3 aColor;
   varying float vGlow;
+  varying vec3 vColor;
   void main() {
-    vec3 n = normal;
-    vec3 p = rig(position, n);
     vGlow = aGlow;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+    vColor = aColor;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   }
 `
-export const neuralLineFS = /* glsl */ `
-  uniform vec3 uColor;
+export const brainLineFS = /* glsl */ `
   uniform float uBaseline;
   varying float vGlow;
+  varying vec3 vColor;
   void main() {
-    float a = 0.12 + uBaseline * 0.4 + vGlow * 0.8;
-    gl_FragColor = vec4(uColor * a, a);
+    float a = 0.06 + uBaseline * 0.12 + vGlow * 0.9;
+    gl_FragColor = vec4(vColor * a, a);
   }
 `
