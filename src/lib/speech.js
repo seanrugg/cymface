@@ -174,10 +174,12 @@ export class Speaker {
       at += dur
     })
     this.drive.levelFn = () => this.player.level()
+    this.drive.toneFn = () => this.player.tone?.() ?? 0
     debug('play', sentence, `${total.toFixed(2)}s`)
     await this.player.play(audio, sampleRate)
     timers.forEach((t) => clearTimeout(t))
     this.drive.levelFn = null
+    this.drive.toneFn = null
   }
 
   speakTTS(sentence, voice) {
