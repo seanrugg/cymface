@@ -7,6 +7,8 @@ export const drive = {
   micLevel: 0, // 0..1 RMS from the optional microphone
   word: null, // { shapes, duration, t0 } for the word being spoken (see visemes.js)
   levelFn: null, // () => 0..1 loudness of the voice audio, while a clip plays
+  toneFn: null, // () => 0..1 brightness (spectral centroid) of the voice audio
+  micTone: 0, // 0..1 brightness of the microphone signal
   speakEndedAt: 0, // performance.now() when the face last stopped talking
   wordSerial: 0, // increments per spoken word
   stimuli: [], // [{ region, count, strength, note }] queued for the brain

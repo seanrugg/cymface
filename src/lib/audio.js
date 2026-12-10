@@ -67,6 +67,24 @@ export class AudioPlayer {
     for (let i = 0; i < this.buf.length; i++) sum += this.buf[i] * this.buf[i]
     return Math.min(1, Math.sqrt(sum / this.buf.length) * 4)
   }
+
+  /**
+   * Brightness of the voice right now: spectral centroid mapped to 0..1
+   * (about 300 Hz -> 0, 3 kHz -> 1). Drives which cymatic pattern appears.
+   */
+  tone() {
+    if (!this.source || !this.analyser) return 0
+    if (!this.freq) this.freq = new Uint8Array(this.analyser.frequencyBinCount)
+    this.analyser.getByteFrequencyData(this.freq)
+    const hzPerBin = audioContext().sampleRate / 2 / this.freq.length
+    let num = 0, den = 0
+    for (let i = 1; i < this.freq.length; i++) {
+      num += this.freq[i] * i * hzPerBin
+      den += this.freq[i]
+    }
+    if (den < 1) return 0
+    return Math.min(1, Math.max(0, (num / den - 300) / 2700))
+  }
 }
 
 /**
@@ -113,7 +131,11 @@ export class Listener {
       if (ev.type === 'start') this.onStart?.()
       else if (ev.type === 'end') this.onUtterance?.(resample(ev.audio, audioContext().sampleRate, 16000))
     }
-    this.onLevel?.(Math.min(1, this.seg.level * 6))
+    // Zero-crossing rate as a cheap brightness measure of the voice (0..1).
+    let zc = 0
+    for (let i = 1; i < data.length; i++) if ((data[i - 1] < 0) !== (data[i] < 0)) zc++
+    const hz = (zc / data.length) * audioContext().sampleRate / 2
+    this.onLevel?.(Math.min(1, this.seg.level * 6), Math.min(1, Math.max(0, (hz - 300) / 2700)))
   }
 
   stop() {

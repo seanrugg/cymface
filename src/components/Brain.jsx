@@ -3,11 +3,11 @@
 import { useMemo } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
-import { buildBrain, REGIONS, REGION_IDS } from '../lib/brain.js'
+import { buildBrain, buildBrainShell, PulseBank, REGIONS, REGION_IDS } from '../lib/brain.js'
 import { NeuralSim } from '../lib/neural.js'
 import { drive } from '../lib/drive.js'
 import { faceStore } from '../store/useFaceStore.js'
-import { brainPointVS, brainPointFS, brainLineVS, brainLineFS } from '../shaders/FaceShader.js'
+import { brainPointVS, brainPointFS, brainLineVS, brainLineFS, brainShellVS, brainShellFS } from '../shaders/FaceShader.js'
 
 const reducedMotion = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
 
@@ -57,7 +57,23 @@ export default function Brain({ facePositions }) {
     const boost = Object.fromEntries(REGION_IDS.map((r) => [r, 0]))
     const level = Object.fromEntries(REGION_IDS.map((r) => [r, 0]))
     const noteAt = {}
-    return { net, sim, col, nGeo, lGeo, sGeo, flashAttr, glowAttr, glow, sPos, sCol, regionOf, spont, boost, level, noteAt, word: 0 }
+
+    // Brain tissue shell.
+    const shell = buildBrainShell({ facePositions })
+    const shellGeo = new THREE.BufferGeometry()
+    shellGeo.setAttribute('position', new THREE.BufferAttribute(shell.positions, 3))
+    shellGeo.setAttribute('normal', new THREE.BufferAttribute(shell.normals, 3))
+    shellGeo.setIndex(shell.indices)
+
+    // Light the skin reads: region glow positions/colors/levels, and pulses.
+    const regionColor = Object.fromEntries(REGION_IDS.map((r) => [r, new THREE.Color(REGIONS[r].color)]))
+    drive.brain.lights = {
+      pos: REGION_IDS.map((r) => net.centroid[r] ?? [0, 0, -50]),
+      col: REGION_IDS.map((r) => regionColor[r]),
+      lvl: REGION_IDS.map(() => 0),
+      pulses: new PulseBank(8),
+    }
+    return { net, sim, col, nGeo, lGeo, sGeo, flashAttr, glowAttr, glow, sPos, sCol, regionOf, spont, boost, level, noteAt, word: 0, shellGeo, regionColor }
   }, [facePositions])
 
   const mats = useMemo(() => {
@@ -68,8 +84,22 @@ export default function Brain({ facePositions }) {
       points: new THREE.ShaderMaterial({ ...common, uniforms: { uBaseline: baseline, uPixelRatio: { value: gl.getPixelRatio() }, uSize: { value: 3.5 } }, vertexShader: brainPointVS, fragmentShader: brainPointFS }),
       spikes: new THREE.ShaderMaterial({ ...common, uniforms: { uBaseline: { value: 0.9 }, uPixelRatio: { value: gl.getPixelRatio() }, uSize: { value: 4 } }, vertexShader: brainPointVS, fragmentShader: brainPointFS }),
       lines: new THREE.ShaderMaterial({ ...common, uniforms: { uBaseline: baseline }, vertexShader: brainLineVS, fragmentShader: brainLineFS }),
+      shell: new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        side: THREE.FrontSide,
+        uniforms: {
+          uTime: { value: 0 },
+          uTissue: { value: new THREE.Color('#c9a7c0') },
+          uRegionPos: { value: REGION_IDS.map((r) => new THREE.Vector3(...(built.net.centroid[r] ?? [0, 0, -50]))) },
+          uRegionCol: { value: REGION_IDS.map((r) => built.regionColor[r]) },
+          uRegionLvl: { value: REGION_IDS.map(() => 0) },
+        },
+        vertexShader: brainShellVS,
+        fragmentShader: brainShellFS,
+      }),
     }
-  }, [gl])
+  }, [gl, built])
 
   useFrame((_, rawDt) => {
     const dt = Math.min(rawDt, 0.05)
@@ -77,6 +107,10 @@ export default function Brain({ facePositions }) {
     const { state } = faceStore.getState()
     const b = built
     const { sim, net } = b
+    const lights = drive.brain.lights
+    const pulse = (region, strength) => {
+      if (net.surface[region]) lights.pulses.emit(region, net.surface[region], b.regionColor[region], strength, now)
+    }
 
     // Hermes events: stimulate now, and keep the region busy for a while.
     while (drive.stimuli.length) {
@@ -84,6 +118,7 @@ export default function Brain({ facePositions }) {
       if (!net.byRegion[region]) continue
       sim.stimulateIndices(net.byRegion[region], count, strength)
       b.boost[region] = Math.min(1.5, b.boost[region] + count * 0.06)
+      pulse(region, Math.min(1.2, 0.4 + count * 0.08))
       if (note) {
         drive.brain.note[region] = note
         b.noteAt[region] = now
@@ -93,7 +128,9 @@ export default function Brain({ facePositions }) {
       b.word = drive.wordSerial
       sim.stimulateIndices(net.byRegion.broca, 2, 1.3)
       sim.stimulateIndices(net.byRegion.temporal, 1, 1.2)
+      pulse('broca', 0.7)
     }
+    if (state === 'thinking' && Math.random() < dt * 1.2) pulse('prefrontal', 0.6) // thoughts surfacing
     if (state === 'listening' && drive.micLevel > 0.05) sim.stimulateIndices(net.byRegion.occipital, 1, drive.micLevel * 4)
 
     // Per-neuron background rate from state and recent events.
@@ -114,9 +151,12 @@ export default function Brain({ facePositions }) {
       const target = Math.min(1, Math.max(0, (drivenRate - 0.03) / 0.45))
       b.level[r] += (target - b.level[r]) * (1 - Math.exp(-4 * dt))
       drive.brain.level[r] = b.level[r]
+      lights.lvl[REGION_IDS.indexOf(r)] = b.level[r]
       if (b.noteAt[r] && now - b.noteAt[r] > NOTE_TTL) delete drive.brain.note[r]
     }
     mats.baseline.value += ((state === 'thinking' ? 0.6 : 0.4) - mats.baseline.value) * Math.min(1, dt * 3)
+    mats.shell.uniforms.uTime.value = now
+    for (let i = 0; i < REGION_IDS.length; i++) mats.shell.uniforms.uRegionLvl.value[i] = lights.lvl[i]
 
     // Upload.
     b.flashAttr.needsUpdate = true
@@ -137,6 +177,7 @@ export default function Brain({ facePositions }) {
 
   return (
     <group>
+      <mesh geometry={built.shellGeo} material={mats.shell} renderOrder={0.5} />
       <lineSegments geometry={built.lGeo} material={mats.lines} frustumCulled={false} renderOrder={0} />
       <points geometry={built.nGeo} material={mats.points} frustumCulled={false} renderOrder={0} />
       <points geometry={built.sGeo} material={mats.spikes} frustumCulled={false} renderOrder={0} />

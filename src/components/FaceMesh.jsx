@@ -8,7 +8,7 @@ import { buildFace } from '../lib/faceMesh.js'
 import { visemeAt } from '../lib/visemes.js'
 import { drive } from '../lib/drive.js'
 import { faceStore, SKINS, STATE_COLORS, TONE_STYLE, STATE_EXPRESSION } from '../store/useFaceStore.js'
-import { createFaceUniforms, vertexShader, fragmentShader } from '../shaders/FaceShader.js'
+import { createFaceUniforms, vertexShader, fragmentShader, cavityVS, cavityFS } from '../shaders/FaceShader.js'
 import Brain from './Brain.jsx'
 
 const reducedMotion = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -25,8 +25,18 @@ function buildGeometry(f) {
   g.setAttribute('aCorner', new THREE.BufferAttribute(f.corner, 1))
   g.setAttribute('aBrow', new THREE.BufferAttribute(f.brow, 1))
   g.setAttribute('aBrowInner', new THREE.BufferAttribute(f.browInner, 1))
+  g.setAttribute('aLip', new THREE.BufferAttribute(f.lip, 1))
   g.setIndex(f.indices)
   g.computeVertexNormals()
+  return g
+}
+
+// The mouth cavity shares the face's vertices (so it follows the jaw) with the
+// triangles that used to close the mouth.
+function buildCavity(face, faceGeo) {
+  const g = new THREE.BufferGeometry()
+  for (const name of ['position', 'normal', 'aJaw', 'aBlink', 'aCorner', 'aBrow', 'aBrowInner']) g.setAttribute(name, faceGeo.getAttribute(name))
+  g.setIndex(face.mouthIndices)
   return g
 }
 
@@ -38,6 +48,27 @@ export default function FaceMesh() {
   const face = useMemo(() => buildFace(objText), [])
   const geometry = useMemo(() => buildGeometry(face), [face])
   const uniforms = useMemo(() => createFaceUniforms(), [])
+  // Built here, not as a <shaderMaterial uniforms={...}> element: R3F copies the
+  // uniforms object, so per-frame numbers written to `uniforms` never reached
+  // the GPU (jaw, blink, expressions and cymatics were frozen).
+  const skin = useMemo(
+    () => new THREE.ShaderMaterial({ uniforms, vertexShader, fragmentShader, side: THREE.DoubleSide, transparent: true, depthWrite: true }),
+    [uniforms],
+  )
+  const cavity = useMemo(() => {
+    const geo = buildCavity(face, geometry)
+    const mat = new THREE.ShaderMaterial({
+      uniforms: {
+        uJaw: uniforms.uJaw, uBlink: uniforms.uBlink, uWide: uniforms.uWide, uRound: uniforms.uRound,
+        uSmile: uniforms.uSmile, uBrow: uniforms.uBrow, uConcern: uniforms.uConcern,
+        uStateColor: uniforms.uStateColor, uLevel: uniforms.uLevel,
+      },
+      vertexShader: cavityVS,
+      fragmentShader: cavityFS,
+      side: THREE.DoubleSide,
+    })
+    return { geo, mat }
+  }, [face, geometry, uniforms])
   const anim = useRef({
     jaw: 0, wide: 0, round: 0, smile: 0, brow: 0, concern: 0, tilt: 0, amp: 0, chN: 2, chM: 3, chAmp: 0.2,
     blink: 0, nextBlink: 2, blinkStart: -1, doubleBlink: false,
@@ -68,10 +99,19 @@ export default function FaceMesh() {
       open = v.open
       wide = v.wide
       round = v.round
-      // With real audio, loudness gates the mouth: closed in pauses, wider on stress.
-      if (drive.levelFn) open = Math.min(1, open * (0.25 + drive.levelFn() * 1.8))
+      // With real audio, loudness shapes the mouth: nearly closed in pauses, wider on stress.
+      if (drive.levelFn) {
+        const lv = drive.levelFn()
+        open = Math.min(1, open * 0.6 + lv * 1.3) * (lv > 0.02 ? 1 : 0.35)
+      }
     }
+    const level = drive.levelFn ? drive.levelFn() : drive.speaking ? drive.speechPulse * 0.6 : 0
+    const voiceTone = drive.toneFn ? drive.toneFn() : 0.4
+    a.level = damp(a.level ?? 0, level, 18, dt)
+    a.tone = damp(a.tone ?? 0.4, voiceTone, 8, dt)
     a.jaw = damp(a.jaw, open, 28, dt)
+    if (drive.jawOverride != null) a.jaw = drive.jawOverride // ?debug only
+    drive.jaw = a.jaw // read by ?debug tests
     a.wide = damp(a.wide, wide, 22, dt)
     a.round = damp(a.round, round, 22, dt)
 
@@ -110,26 +150,28 @@ export default function FaceMesh() {
     // speaking each mouth shape sets a different pattern, the way different
     // frequencies make different figures on a vibrating plate.
     let n, m, amp, glow
+    // The voice itself sets the pattern: its brightness picks the mode
+    // (higher pitch/brighter sound -> finer figure), its loudness the strength.
     if (state === 'speaking') {
-      n = 2 + a.jaw * 3 + a.wide * 2.5
-      m = 3 + a.round * 3.5 + a.jaw * 1.5
-      amp = 0.35 + a.jaw * 0.5
-      glow = 0.4 + drive.speechPulse * 0.5
+      n = 2.5 + a.tone * 5 + a.round * 1.2
+      m = n + 1.4 + a.level * 2.5 + a.wide * 1.2
+      amp = 0.35 + a.level * 1.1
+      glow = 0.35 + a.level * 1.4
     } else if (state === 'thinking') {
-      n = 4 + Math.sin(t * 0.4) * 1.2
-      m = 6.5 + Math.cos(t * 0.33) * 1.5
+      n = 5 + Math.sin(t * 0.4) * 1.5
+      m = 8 + Math.cos(t * 0.33) * 2
       amp = 0.3
-      glow = 0.4 + 0.1 * Math.sin(t * 3)
+      glow = 0.32 + 0.1 * Math.sin(t * 3)
     } else if (state === 'listening') {
-      n = 2 + drive.micLevel * 6
-      m = 4 + drive.micLevel * 3
+      n = 2.5 + drive.micTone * 5
+      m = n + 1.5 + drive.micLevel * 3
       amp = 0.15 + drive.micLevel * 2
-      glow = 0.3 + drive.micLevel * 2
+      glow = 0.4 + drive.micLevel * 2.5
     } else {
-      n = 2 + Math.sin(t * 0.2) * 0.4
-      m = 3.4 + Math.cos(t * 0.17) * 0.4
-      amp = 0.08
-      glow = 0.18
+      n = 3 + Math.sin(t * 0.2) * 0.5
+      m = 5 + Math.cos(t * 0.17) * 0.5
+      amp = 0.1
+      glow = 0.2
     }
     if (cymaticStyle === 1) {
       n = Math.round(n) // crystalline: snap to whole modes, crisp classic figures
@@ -145,7 +187,7 @@ export default function FaceMesh() {
     a.chN = damp(a.chN, n, cymaticStyle === 1 ? 14 : 5, dt)
     a.chM = damp(a.chM, m, cymaticStyle === 1 ? 14 : 5, dt)
     a.amp = damp(a.amp, Math.min(1, amp), 6, dt)
-    a.chAmp = damp(a.chAmp, Math.min(1.2, glow), 6, dt)
+    a.chAmp = damp(a.chAmp, Math.min(2, glow), 10, dt)
 
     u.uTime.value = t
     u.uJaw.value = a.jaw
@@ -161,6 +203,24 @@ export default function FaceMesh() {
     u.uChN.value = a.chN
     u.uChM.value = a.chM
     u.uChAmp.value = a.chAmp
+    u.uLevel.value = a.level
+
+    // Brain light under the skin and the rings radiating from it.
+    const lights = drive.brain.lights
+    if (lights) {
+      for (let i = 0; i < 7; i++) {
+        u.uRegionPos.value[i].set(...lights.pos[i])
+        u.uRegionCol.value[i].copy(lights.col[i])
+        u.uRegionLvl.value[i] = reducedMotion ? lights.lvl[i] * 0.5 : lights.lvl[i]
+      }
+      const ages = lights.pulses.ages(now)
+      lights.pulses.slots.forEach((p, i) => {
+        u.uPulseOrigin.value[i].set(...p.origin)
+        u.uPulseCol.value[i].setRGB(p.color.r ?? 0, p.color.g ?? 0, p.color.b ?? 0)
+        u.uPulseAge.value[i] = reducedMotion ? 99 : ages[i]
+        u.uPulseStr.value[i] = p.strength
+      })
+    }
     u.uStyle.value = cymaticStyle
     u.uBase.value.lerp(tmpColor.set(sk.base), 1 - Math.exp(-4 * dt))
     u.uRim.value.lerp(tmpColor.set(sk.rim), 1 - Math.exp(-4 * dt))
@@ -182,9 +242,8 @@ export default function FaceMesh() {
       <group position={[0, 0.57, -2.5]}>
         {/* The brain draws first; the translucent skin is blended over it. */}
         <Brain facePositions={face.positions} />
-        <mesh geometry={geometry} renderOrder={1}>
-          <shaderMaterial uniforms={uniforms} vertexShader={vertexShader} fragmentShader={fragmentShader} side={THREE.DoubleSide} transparent depthWrite />
-        </mesh>
+        <mesh geometry={cavity.geo} material={cavity.mat} renderOrder={-1} />
+        <mesh geometry={geometry} material={skin} renderOrder={1} />
       </group>
     </group>
   )

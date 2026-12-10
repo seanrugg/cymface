@@ -48,15 +48,22 @@ export function parseFaceOBJ(text) {
 
 /** Remove triangles whose three corners are all on the inner lip line (the closed mouth). */
 export function openMouth(indices) {
+  return splitMouth(indices).face
+}
+
+/** Split into the face and the triangles that closed the mouth (reused as the mouth cavity). */
+export function splitMouth(indices) {
   const lip = new Set([...INNER_LIP_UPPER, ...INNER_LIP_LOWER])
-  const out = []
+  const face = []
+  const mouth = []
   for (let i = 0; i < indices.length; i += 3) {
     const a = indices[i], b = indices[i + 1], c = indices[i + 2]
-    if (lip.has(a) && lip.has(b) && lip.has(c)) continue
-    out.push(a, b, c)
+    ;(lip.has(a) && lip.has(b) && lip.has(c) ? mouth : face).push(a, b, c)
   }
-  return out
+  return { face, mouth }
 }
+
+export const OUTER_LIP = [61, 185, 40, 39, 37, 0, 267, 269, 270, 409, 291, 146, 91, 181, 84, 17, 314, 405, 321, 375]
 
 const smoothstep = (e0, e1, x) => {
   const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)))
@@ -127,7 +134,11 @@ export function rigWeights(positions, vertexCount) {
     browInner[i] = gauss(i, X(i) < 0 ? [107, 66] : [336, 296], 0.8)
     if (upperLip.has(i) || lowerLip.has(i)) corner[i] *= 0.6 // keep the lip line coherent
   }
-  return { jaw, blink, eye, eyeLocal, corner, brow, browInner }
+  // Lips: kept solid on translucent skin so the mouth reads clearly.
+  const lip = new Float32Array(vertexCount)
+  const lipIdx = [...OUTER_LIP, ...INNER_LIP_UPPER, ...INNER_LIP_LOWER]
+  for (let i = 0; i < vertexCount; i++) lip[i] = gauss(i, lipIdx, 0.45)
+  return { jaw, blink, eye, eyeLocal, corner, brow, browInner, lip }
 }
 
 const BROW_L = [70, 63, 105, 66, 107]
@@ -138,5 +149,6 @@ const BROW_R = [300, 293, 334, 296, 336]
 export function buildFace(objText) {
   const { positions, uvs, indices, vertexCount } = parseFaceOBJ(objText)
   const rig = rigWeights(positions, vertexCount)
-  return { positions, uvs, indices: openMouth(indices), ...rig, vertexCount }
+  const { face, mouth } = splitMouth(indices)
+  return { positions, uvs, indices: face, mouthIndices: mouth, ...rig, vertexCount }
 }

@@ -85,8 +85,9 @@ const listener = new Listener({
       faceStore.getState().set({ hearing: '', error: e.message })
     }
   },
-  onLevel: (l) => {
+  onLevel: (l, tone = 0) => {
     drive.micLevel = l
+    drive.micTone = tone
   },
   // Half-duplex: don't listen while Hermes is working or talking, or to the tail of its voice.
   isMuted: () => {
@@ -111,7 +112,7 @@ async function toggleListening() {
 
 // ?debug exposes internals for testing and troubleshooting in the console.
 if (typeof location !== 'undefined' && new URLSearchParams(location.search).has('debug')) {
-  globalThis.__cymface = { models, speaker, conversation, listener, store: faceStore }
+  globalThis.__cymface = { models, speaker, conversation, listener, store: faceStore, drive }
 }
 
 const STATE_LABEL = { idle: 'Idle', listening: 'Listening', thinking: 'Thinking', speaking: 'Speaking' }
