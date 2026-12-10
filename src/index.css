@@ -104,3 +104,12 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .live { margin-left: 8px; color: #ff6b6b; font-weight: 600; }
 .hint { margin: 0; font-size: 0.8rem; color: var(--muted); }
 .settings input[type='range'] { width: 100%; }
+
+.people { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.people li { display: flex; gap: 6px; align-items: center; }
+.people li span { flex: 1; color: var(--text); }
+.people button, .enroll button { padding: 2px 10px; font-size: 0.85rem; background: transparent; color: var(--text); border-color: var(--border); }
+.settings input[type='text'], .settings input:not([type]) {
+  flex: 1; font: inherit; color: var(--text); background: #0a0a0f; border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px;
+}
+.enroll { margin: 0; padding: 8px 10px; border-radius: 6px; background: #2a1830; color: #f3d7ff; }

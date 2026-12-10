@@ -50,7 +50,12 @@ export function createFaceStore(initial = {}) {
     systemVoice: '', // '' = best on-device voice
     listen: false, // always-listening mode
     hearing: '', // '', 'speech', 'transcribing'
-    models: { tts: { state: 'idle' }, stt: { state: 'idle' } },
+    models: { tts: { state: 'idle' }, stt: { state: 'idle' }, spk: { state: 'idle' } },
+    people: [], // [{ name, count }] enrolled voices
+    enrolling: null, // name being enrolled
+    enrollCount: 0,
+    heard: null, // { name, score } last identification
+    typingAs: '',
     online: null, // null = unknown
     tone: 'neutral', // tone of the sentence being spoken (see TONE_STYLE)
     toneAt: 0, // performance.now() when tone was set

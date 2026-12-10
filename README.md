@@ -62,7 +62,7 @@ Requires Node 20.19+ (or 22.12+) and Hermes Agent.
    ```
    git clone https://github.com/seanrugg/cymface.git && cd cymface
    npm ci
-   npm run models                 # speech models, once (~170 MB); add -- --gpu for the faster WebGPU set (~+530 MB)
+   npm run models                 # speech models, once (~200 MB); add -- --gpu for the faster WebGPU set (~+530 MB)
    cp .env.example .env.local     # set HERMES_API_KEY to the same value as API_SERVER_KEY
    npm run dev                    # http://127.0.0.1:5173
    ```
@@ -111,6 +111,15 @@ sent anywhere.
   (base.en), and sends it to Hermes. It stops listening while Hermes thinks
   or speaks, so it never transcribes itself. Turn it off and the microphone is
   released (the macOS mic indicator goes off).
+- **Who is talking:** under **People**, enroll each person by voice (three
+  sentences each). Every utterance is then matched to a voice, and Hermes
+  receives it tagged, e.g. `[Devy] Tell me a story`, with a system note
+  explaining the tags, so it can keep track of who said what. A voice that
+  doesn't clearly match anyone is tagged `[Unknown speaker]` instead of
+  guessed. **Voice profiles are biometric data:** they stay in this browser on
+  this Mac (localStorage), are never sent to Hermes (only the name is), and
+  **Forget** deletes one. Typed messages can be tagged too ("Typed messages are
+  from").
 - With `npm run models -- --gpu` and a WebGPU browser, both models run on the
   GPU; otherwise on CPU (WASM). The panel shows which.
 
@@ -151,6 +160,7 @@ npm run build
 | `src/lib/speech.js` | Sentence queue: Kokoro, system voice, or timed |
 | `src/lib/audio.js` | Playback level meter; microphone listener |
 | `src/lib/vad.js` | Voice activity detection, resampling, Whisper phantom filter |
+| `src/lib/speakers.js` | Voice profiles, matching, speaker tags for Hermes |
 | `tools/fetch-models.mjs` | Downloads models and the WASM runtime for offline use |
 | `tools/hermes-guard.js` | Proxy guard |
 | `tools/mock-hermes.mjs` | Hermes stand-in for testing |
@@ -159,5 +169,6 @@ npm run build
 
 Face mesh: MediaPipe canonical face model, Apache 2.0
 (`src/assets/mesh/LICENSE-MEDIAPIPE`). Speech: Kokoro-82M (Apache 2.0) via
-kokoro-js, Whisper base.en (MIT) via transformers.js; downloaded by
+kokoro-js, Whisper base.en (MIT) and WeSpeaker ResNet34 (CC BY 4.0,
+`onnx-community/wespeaker-voxceleb-resnet34-LM`) via transformers.js; downloaded by
 `npm run models`, not stored in the repo.

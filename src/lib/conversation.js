@@ -26,7 +26,11 @@ export function createConversation({ store, speaker, stream = streamChat, maxTur
     else if (s.state === 'speaking') s.set({ state: 'idle', caption: '' })
   }
 
-  async function send(text) {
+  /**
+   * @param {string} text   what Hermes receives (may carry a [Speaker] tag)
+   * @param {{ display?: string, speaker?: string }} [meta]  how the transcript shows it
+   */
+  async function send(text, meta = {}) {
     text = text.trim()
     if (!text) return
     stop()
@@ -40,7 +44,7 @@ export function createConversation({ store, speaker, stream = streamChat, maxTur
       error: '',
       caption: '',
       streamingText: '',
-      transcript: [...s.transcript, { role: 'user', text }],
+      transcript: [...s.transcript, { role: 'user', text: meta.display ?? text, speaker: meta.speaker }],
     })
 
     onEvent('send', text)
@@ -48,7 +52,8 @@ export function createConversation({ store, speaker, stream = streamChat, maxTur
     let reply = ''
     streaming = true
     try {
-      const messages = systemPrompt ? [{ role: 'system', content: systemPrompt }, ...trimmed()] : trimmed()
+      const sp = typeof systemPrompt === 'function' ? systemPrompt() : systemPrompt
+      const messages = sp ? [{ role: 'system', content: sp }, ...trimmed()] : trimmed()
       for await (const ev of stream({ messages, signal: ac.signal })) {
         if (controller !== ac) return
         if (ev.type !== 'done') onEvent(ev.type, ev)
