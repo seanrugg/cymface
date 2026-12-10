@@ -3,6 +3,8 @@
 
 export const KOKORO_MODEL = 'onnx-community/Kokoro-82M-v1.0-ONNX'
 export const WHISPER_MODEL = 'onnx-community/whisper-base.en'
+// Speaker embeddings (who is talking). WeSpeaker ResNet34, CC BY 4.0.
+export const SPEAKER_MODEL = 'onnx-community/wespeaker-voxceleb-resnet34-LM'
 
 // The best-rated voices on the Kokoro model card, US and UK English.
 export const KOKORO_VOICES = [

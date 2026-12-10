@@ -8,7 +8,7 @@ export class SpeechModels {
     this.worker = null
     this.pending = new Map()
     this.nextId = 1
-    this.state = { tts: 'idle', stt: 'idle' }
+    this.state = { tts: 'idle', stt: 'idle', spk: 'idle' }
   }
 
   init() {
@@ -27,7 +27,7 @@ export class SpeechModels {
       else p.resolve(data)
     }
     this.worker.onerror = (e) => {
-      for (const m of ['tts', 'stt']) this.onStatus?.(m, { state: 'error', message: e.message ?? 'Speech worker failed' })
+      for (const m of ['tts', 'stt', 'spk']) this.onStatus?.(m, { state: 'error', message: e.message ?? 'Speech worker failed' })
     }
     this.worker.postMessage({ type: 'init' })
   }
@@ -49,9 +49,19 @@ export class SpeechModels {
     return this.call({ type: 'tts', text, voice, speed })
   }
 
+  /** Voice embedding (256 numbers) for an utterance. Copies the audio, so it can still be transcribed. */
+  async embed(audio) {
+    const copy = audio.slice()
+    const { vector } = await this.call({ type: 'embed', audio: copy }, [copy.buffer])
+    return vector
+  }
+
   /** @param {Float32Array} audio 16 kHz mono */
   async transcribe(audio) {
-    const { text } = await this.call({ type: 'stt', audio }, [audio.buffer])
+    // Send a copy: transferring the caller's buffer would detach it, and the
+    // same audio is often embedded for speaker recognition in parallel.
+    const copy = audio.slice()
+    const { text } = await this.call({ type: 'stt', audio: copy }, [copy.buffer])
     return text
   }
 }

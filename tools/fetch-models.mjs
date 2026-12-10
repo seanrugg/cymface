@@ -3,7 +3,7 @@
 // WASM files into public/ort, so cymface runs speech fully offline: nothing
 // is fetched from Hugging Face or a CDN at runtime.
 //
-//   npm run models            CPU/WASM set (~170 MB): works in any browser
+//   npm run models            CPU/WASM set (~200 MB): works in any browser
 //   npm run models -- --gpu   also the WebGPU set (~+530 MB): faster on Apple silicon
 //
 // Re-running skips files that are already complete.
@@ -15,7 +15,7 @@ import { pipeline } from 'node:stream/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
-import { KOKORO_MODEL as KOKORO, WHISPER_MODEL as WHISPER, KOKORO_VOICES } from '../src/lib/voices.js'
+import { KOKORO_MODEL as KOKORO, WHISPER_MODEL as WHISPER, SPEAKER_MODEL as SPEAKER, KOKORO_VOICES } from '../src/lib/voices.js'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const out = join(root, 'public')
@@ -31,6 +31,7 @@ const files = [
     'added_tokens.json', 'special_tokens_map.json', 'vocab.json', 'merges.txt', 'normalizer.json',
     'onnx/encoder_model_quantized.onnx', 'onnx/decoder_model_merged_quantized.onnx',
   ]],
+  [SPEAKER, ['config.json', 'preprocessor_config.json', 'onnx/model.onnx']], // 27 MB, who is talking
 ]
 if (gpu) {
   files[0][1].push('onnx/model.onnx') // fp32 for WebGPU

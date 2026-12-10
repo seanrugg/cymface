@@ -1,14 +1,17 @@
 // Runs the speech models off the main thread so the face keeps animating:
-//   Kokoro-82M (text -> speech) and Whisper base.en (speech -> text).
+//   Kokoro-82M (text -> speech), Whisper base.en (speech -> text) and
+//   WeSpeaker ResNet34 (a voice embedding per utterance: who is talking).
 // Everything loads from this origin (/models, /ort). Remote loading is off.
 //
 // Messages in:  { type: 'init' } | { type: 'tts', id, text, voice, speed } | { type: 'stt', id, audio }
+//               | { type: 'embed', id, audio }
 // Messages out: { type: 'status', model, state, device?, pct?, message? }
-//               { type: 'tts', id, audio, sampleRate } | { type: 'stt', id, text } | { type: 'fail', id, message }
+//               { type: 'tts', id, audio, sampleRate } | { type: 'stt', id, text }
+//               | { type: 'embed', id, vector } | { type: 'fail', id, message }
 
-import { env, pipeline } from '@huggingface/transformers'
+import { env, pipeline, AutoProcessor, AutoModel } from '@huggingface/transformers'
 import { KokoroTTS } from 'kokoro-js'
-import { KOKORO_MODEL, WHISPER_MODEL, kokoroVoiceUrl } from './voices.js'
+import { KOKORO_MODEL, WHISPER_MODEL, SPEAKER_MODEL, kokoroVoiceUrl } from './voices.js'
 
 env.allowRemoteModels = false
 env.allowLocalModels = true
@@ -46,8 +49,20 @@ function progress(model) {
 
 let tts = null
 let asr = null
+let spk = null // { processor, model }
 let ttsChain = Promise.resolve()
 let sttChain = Promise.resolve()
+let spkChain = Promise.resolve()
+
+async function loadSPK() {
+  if (!(await exists(`/models/${SPEAKER_MODEL}/onnx/model.onnx`))) return status('spk', 'missing')
+  status('spk', 'loading', { pct: 0, device: 'wasm' })
+  // Small model (27 MB): CPU is fast enough and keeps the GPU free.
+  const processor = await AutoProcessor.from_pretrained(SPEAKER_MODEL)
+  const model = await AutoModel.from_pretrained(SPEAKER_MODEL, { device: 'wasm', dtype: 'fp32', progress_callback: progress('spk') })
+  spk = { processor, model }
+  status('spk', 'ready', { device: 'wasm' })
+}
 
 async function loadTTS(gpu) {
   if (!(await exists(`/models/${KOKORO_MODEL}/onnx/model_quantized.onnx`))) return status('tts', 'missing')
@@ -89,6 +104,21 @@ self.onmessage = async ({ data }) => {
     const gpu = await webgpu()
     loadTTS(gpu).catch((e) => status('tts', 'error', { message: e.message }))
     loadSTT(gpu).catch((e) => status('stt', 'error', { message: e.message }))
+    loadSPK().catch((e) => status('spk', 'error', { message: e.message }))
+    return
+  }
+  if (data.type === 'embed') {
+    spkChain = spkChain.then(async () => {
+      try {
+        if (!spk) throw new Error('Speaker model not loaded')
+        const inputs = await spk.processor(data.audio)
+        const out = await spk.model(inputs)
+        const vector = new Float32Array(out.last_hidden_state.data)
+        self.postMessage({ type: 'embed', id: data.id, vector }, [vector.buffer])
+      } catch (e) {
+        self.postMessage({ type: 'fail', id: data.id, message: e.message })
+      }
+    })
     return
   }
   if (data.type === 'tts') {

@@ -6,6 +6,7 @@ import { Speaker, localVoices } from './lib/speech.js'
 import { SpeechModels } from './lib/speechModels.js'
 import { AudioPlayer, Listener, unlockAudio } from './lib/audio.js'
 import { isPhantomTranscript } from './lib/vad.js'
+import { SpeakerBook, tagged, SPEAKER_SYSTEM_PROMPT } from './lib/speakers.js'
 import { KOKORO_VOICES } from './lib/voices.js'
 import { checkHealth } from './lib/hermes.js'
 import { drive, stimulate } from './lib/drive.js'
@@ -27,6 +28,25 @@ faceStore.subscribe((s) => {
     // ignore
   }
 })
+
+// ---- People: voice profiles for "who is talking" (stay in this browser). ----
+const ENROLL_SAMPLES = 3
+let book = new SpeakerBook()
+try {
+  book = new SpeakerBook(JSON.parse(localStorage.getItem('cymface.speakers') || '[]'))
+} catch {
+  // no saved profiles
+}
+const peopleSummary = () => book.people.map((p) => ({ name: p.name, count: p.samples.length }))
+function saveBook() {
+  try {
+    localStorage.setItem('cymface.speakers', JSON.stringify(book))
+  } catch {
+    // storage full or unavailable; profiles last for this session
+  }
+  faceStore.getState().set({ people: peopleSummary() })
+}
+faceStore.getState().set({ people: peopleSummary(), enrolling: null, enrollCount: 0, heard: null, typingAs: '' })
 
 // ---- Speech: models in a worker, playback, speaker. ----
 const models = new SpeechModels({
@@ -63,7 +83,13 @@ const onEvent = (type, ev) => {
     for (const r of REGION_IDS) stimulate(r, 4, 1.5)
   }
 }
-const conversation = createConversation({ store: faceStore, speaker, onEvent })
+const conversation = createConversation({
+  store: faceStore,
+  speaker,
+  onEvent,
+  // Only when people are enrolled: explains the [Name] tags to Hermes.
+  systemPrompt: () => (book.people.length ? SPEAKER_SYSTEM_PROMPT : ''),
+})
 
 // ---- Always-listening mode: hear -> transcribe -> send. ----
 const listener = new Listener({
@@ -73,14 +99,35 @@ const listener = new Listener({
   },
   onUtterance: async (audio) => {
     const st = faceStore.getState()
-    st.set({ hearing: 'transcribing' })
-    stimulate('temporal', 5, 1.3)
+    const seconds = audio.length / 16000
     try {
+      // Enrolling: this utterance is a voice sample, not a message.
+      if (st.enrolling) {
+        if (!models.ready('spk')) throw new Error('Voice recognition is still loading.')
+        st.set({ hearing: 'transcribing' })
+        if (seconds < 1.5) {
+          faceStore.getState().set({ hearing: '', error: 'That sample was too short. Say a full sentence.' })
+          return
+        }
+        book.add(st.enrolling, await models.embed(audio))
+        saveBook()
+        const n = st.enrollCount + 1
+        faceStore.getState().set({ hearing: '', error: '', enrollCount: n, ...(n >= ENROLL_SAMPLES ? { enrolling: null } : {}) })
+        stimulate('limbic', 6, 1.4, `learning ${st.enrolling}'s voice`)
+        return
+      }
+      st.set({ hearing: 'transcribing' })
+      stimulate('temporal', 5, 1.3)
       if (!models.ready('stt')) throw new Error('Speech recognition is still loading (or not installed: npm run models).')
-      const text = await models.transcribe(audio)
+      const identify = book.people.length && models.ready('spk')
+      const [text, vector] = await Promise.all([models.transcribe(audio), identify ? models.embed(audio) : null])
       faceStore.getState().set({ hearing: '' })
-      if (isPhantomTranscript(text, audio.length / 16000)) return
-      conversation.send(text)
+      if (isPhantomTranscript(text, seconds)) return
+      if (!vector) return conversation.send(text)
+      const who = book.identify(vector, seconds)
+      faceStore.getState().set({ heard: { name: who.name, score: who.score } })
+      if (who.name) stimulate('limbic', 3, 1.2, who.name)
+      conversation.send(tagged(text, who.name), { display: text, speaker: who.name ?? 'Unknown speaker' })
     } catch (e) {
       faceStore.getState().set({ hearing: '', error: e.message })
     }
@@ -118,6 +165,19 @@ if (typeof location !== 'undefined' && new URLSearchParams(location.search).has(
 const STATE_LABEL = { idle: 'Idle', listening: 'Listening', thinking: 'Thinking', speaking: 'Speaking' }
 const HEARING_LABEL = { speech: 'hearing you', transcribing: 'transcribing' }
 
+async function startEnrolling(name) {
+  name = name.trim()
+  if (!name) return
+  const s = faceStore.getState()
+  if (!s.listen) await toggleListening()
+  faceStore.getState().set({ enrolling: name, enrollCount: 0, error: '' })
+}
+function forgetPerson(name) {
+  book.remove(name)
+  saveBook()
+  if (faceStore.getState().typingAs === name) faceStore.getState().set({ typingAs: '' })
+}
+
 function useSystemVoices() {
   const [voices, setVoices] = useState([])
   useEffect(() => {
@@ -144,6 +204,7 @@ export default function App() {
   const [draft, setDraft] = useState('')
   const inputRef = useRef(null)
   const systemVoices = useSystemVoices()
+  const [newPerson, setNewPerson] = useState('')
   const busy = s.state === 'thinking' || s.state === 'speaking'
 
   useEffect(() => models.init(), [])
@@ -177,7 +238,9 @@ export default function App() {
     if (!draft.trim()) return
     unlockAudio() // must run inside the click/keypress, before any await
     speaker.unlock()
-    conversation.send(draft)
+    const as = faceStore.getState().typingAs
+    if (as) conversation.send(tagged(draft, as), { display: draft, speaker: as })
+    else conversation.send(draft)
     setDraft('')
   }
 
@@ -207,6 +270,14 @@ export default function App() {
           {s.state === 'listening' && s.hearing && <> — {HEARING_LABEL[s.hearing]}</>}
           {s.state === 'speaking' && <> · tone: {TONE_STYLE[s.tone]?.label ?? s.tone}</>}
         </p>
+        {s.enrolling && (
+          <p className="enroll" role="status">
+            Learning <strong>{s.enrolling}</strong>'s voice: say a full sentence ({Math.min(s.enrollCount + 1, ENROLL_SAMPLES)} of {ENROLL_SAMPLES}).{' '}
+            <button type="button" onClick={() => s.set({ enrolling: null })}>
+              Done
+            </button>
+          </p>
+        )}
         {s.error && (
           <p className="error" role="alert">
             {s.error}
@@ -216,7 +287,7 @@ export default function App() {
         <ol className="transcript" aria-label="Transcript">
           {s.transcript.map((m, i) => (
             <li key={i} className={m.role}>
-              <span className="who">{m.role === 'user' ? 'You' : 'Hermes'}</span>
+              <span className="who">{m.role === 'user' ? m.speaker ?? 'You' : 'Hermes'}</span>
               {m.text}
             </li>
           ))}
@@ -263,6 +334,62 @@ export default function App() {
             </button>
           </div>
         </form>
+
+        <fieldset className="settings">
+          <legend>People</legend>
+          <p className="hint">
+            Enroll each person by voice so Hermes knows who is talking. Voice profiles stay in this browser on this Mac; only the name is sent to Hermes.
+          </p>
+          <ul className="people">
+            {s.people.map((p) => (
+              <li key={p.name}>
+                <span>
+                  {p.name} · {p.count} sample{p.count === 1 ? '' : 's'}
+                </span>
+                <button type="button" onClick={() => startEnrolling(p.name)} disabled={!!s.enrolling}>
+                  Add sample
+                </button>
+                <button type="button" onClick={() => forgetPerson(p.name)} aria-label={`Forget ${p.name}'s voice`}>
+                  Forget
+                </button>
+              </li>
+            ))}
+          </ul>
+          <form
+            className="row"
+            onSubmit={(e) => {
+              e.preventDefault()
+              startEnrolling(newPerson)
+              setNewPerson('')
+            }}
+          >
+            <label htmlFor="person" className="sr-only">
+              Name of the person to enroll
+            </label>
+            <input id="person" value={newPerson} onChange={(e) => setNewPerson(e.target.value)} placeholder="Name, e.g. Devy" />
+            <button type="submit" disabled={!newPerson.trim() || !!s.enrolling || s.models.spk?.state !== 'ready'}>
+              Enroll by voice
+            </button>
+          </form>
+          {s.people.length > 0 && (
+            <label>
+              Typed messages are from
+              <select value={s.typingAs} onChange={(e) => s.set({ typingAs: e.target.value })}>
+                <option value="">(not tagged)</option>
+                {s.people.map((p) => (
+                  <option key={p.name} value={p.name}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {s.heard && (
+            <p className="hint">
+              Last voice: {s.heard.name ?? 'not recognized'} (match {Math.round(s.heard.score * 100)}%)
+            </p>
+          )}
+        </fieldset>
 
         <fieldset className="settings">
           <legend>Voice</legend>
@@ -312,6 +439,8 @@ export default function App() {
             {modelLine('Voice (Kokoro)', s.models.tts)}
             <br />
             {modelLine('Speech recognition (Whisper)', s.models.stt)}
+            <br />
+            {modelLine('Voice recognition (WeSpeaker)', s.models.spk)}
           </p>
         </fieldset>
 
