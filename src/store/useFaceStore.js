@@ -46,6 +46,7 @@ export function createFaceStore(initial = {}) {
     tts: true, // speak replies
     engine: 'kokoro', // 'kokoro' (natural, on-device) | 'system' (macOS voices)
     kokoroVoice: 'af_heart',
+    voiceDevice: 'auto', // 'auto' (GPU if available) | 'cpu'
     speed: 1,
     systemVoice: '', // '' = best on-device voice
     listen: false, // always-listening mode

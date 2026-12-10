@@ -113,3 +113,5 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
   flex: 1; font: inherit; color: var(--text); background: #0a0a0f; border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px;
 }
 .enroll { margin: 0; padding: 8px 10px; border-radius: 6px; background: #2a1830; color: #f3d7ff; }
+
+button.link { padding: 0; border: none; background: none; color: #8ab4ff; text-decoration: underline; font-size: inherit; }

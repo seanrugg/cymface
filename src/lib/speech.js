@@ -12,6 +12,29 @@
 import { wordShapes, wordDuration } from './visemes.js'
 
 const WORDS_PER_SEC = 2.7
+// Synthesize at most this many sentences ahead of playback. Synthesizing a
+// whole long reply at once held many GPU allocations at the same time.
+export const LOOKAHEAD = 2
+// Longer sentences are split at commas/semicolons (then spaces) before
+// synthesis: bounded input size keeps model memory bounded and lets audio
+// start sooner.
+export const MAX_CHUNK = 180
+
+/** Split a sentence into speakable chunks of at most `max` characters. */
+export function chunkForSpeech(text, max = MAX_CHUNK) {
+  const out = []
+  let rest = text.trim()
+  while (rest.length > max) {
+    const window = rest.slice(0, max + 1)
+    let cut = Math.max(window.lastIndexOf(', '), window.lastIndexOf('; '), window.lastIndexOf(': '), window.lastIndexOf(' — '))
+    if (cut < max * 0.4) cut = window.lastIndexOf(' ')
+    if (cut <= 0) cut = max
+    out.push(rest.slice(0, cut + 1).trim())
+    rest = rest.slice(cut + 1).trim()
+  }
+  if (rest) out.push(rest)
+  return out
+}
 const clock = () => (typeof performance !== 'undefined' ? performance.now() : Date.now()) / 1000
 
 // Open the page with ?debug to log speech events to the console.
@@ -97,17 +120,22 @@ export class Speaker {
   }
 
   enqueue(sentence) {
-    const item = { sentence, audio: null }
-    if (this.useKokoro()) {
-      const { voice, speed } = this.config()
-      // Start synthesis now; it runs while earlier sentences play.
-      item.audio = this.kokoro.synthesize(sentence, voice, speed).catch((e) => {
+    for (const chunk of chunkForSpeech(sentence)) this.queue.push({ sentence: chunk, audio: null })
+    this.prefetch()
+    if (!this.busy) this.next()
+  }
+
+  /** Start synthesis for the next LOOKAHEAD queued sentences (no more). */
+  prefetch() {
+    if (!this.useKokoro()) return
+    const { voice, speed } = this.config()
+    for (const item of this.queue.slice(0, LOOKAHEAD)) {
+      if (item.audio) continue
+      item.audio = this.kokoro.synthesize(item.sentence, voice, speed).catch((e) => {
         debug('kokoro failed', e.message)
         return null
       })
     }
-    this.queue.push(item)
-    if (!this.busy) this.next()
   }
 
   /** Resolves when everything queued so far has been spoken. */
@@ -141,7 +169,11 @@ export class Speaker {
     if (item === undefined) return this.finish()
     const { sentence } = item
     this.busy = true
+    if (!item.audio && this.useKokoro()) this.queue.unshift(item) // not started yet: start it now
+    this.prefetch()
+    if (this.queue[0] === item) this.queue.shift()
     const clip = item.audio ? await item.audio : null
+    this.prefetch() // keep the next one synthesizing while this one plays
     if (gen !== this.generation) return // cancelled while synthesizing
     this.drive.speaking = true
     this.onSentence?.(sentence)
