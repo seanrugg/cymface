@@ -144,3 +144,39 @@ describe('Speaker with Kokoro', () => {
     expect(sentences).toEqual([])
   })
 })
+
+describe('long replies', () => {
+  it('splits long sentences at natural breaks, never exceeding the cap', async () => {
+    const { chunkForSpeech, MAX_CHUNK } = await import('../src/lib/speech.js')
+    const long = 'First, we checked the build logs on the compute node; then, after confirming the cache was clean, we reran the full suite, which took about twelve minutes, and finally we compared the results against the previous run to make sure nothing regressed anywhere in the pipeline.'
+    const parts = chunkForSpeech(long)
+    expect(parts.length).toBeGreaterThan(1)
+    for (const p of parts) expect(p.length).toBeLessThanOrEqual(MAX_CHUNK + 1)
+    expect(parts.join(' ').replace(/\s+/g, ' ')).toBe(long)
+    expect(chunkForSpeech('Short one.')).toEqual(['Short one.'])
+  })
+
+  it('synthesizes only a couple of sentences ahead of playback', async () => {
+    const { Speaker, LOOKAHEAD } = await import('../src/lib/speech.js')
+    const drive = { speechPulse: 0, speaking: false, word: null, wordSerial: 0, levelFn: null, speakEndedAt: 0 }
+    let inFlight = 0, maxInFlight = 0, started = 0
+    const kokoro = {
+      ready: () => true,
+      synthesize: async () => {
+        started++
+        maxInFlight = Math.max(maxInFlight, ++inFlight)
+        await new Promise((r) => setTimeout(r, 5))
+        return { audio: new Float32Array(240), sampleRate: 24000 }
+      },
+    }
+    let held = 0
+    const player = { play: async () => { held = started; await new Promise((r) => setTimeout(r, 15)); inFlight-- }, stop() {}, level: () => 0 }
+    const sp = new Speaker({ drive, synth: null, kokoro, player, config: () => ({ engine: 'kokoro', voice: 'af_heart', speed: 1 }), timers: { setTimeout: (f, ms) => setTimeout(f, Math.min(ms, 3)), setInterval, clearTimeout, clearInterval } })
+    for (let i = 0; i < 12; i++) sp.enqueue(`Sentence number ${i}.`)
+    expect(started).toBeLessThanOrEqual(LOOKAHEAD + 1)
+    await sp.drain()
+    expect(started).toBe(12)
+    expect(maxInFlight).toBeLessThanOrEqual(LOOKAHEAD + 1)
+    expect(held).toBeGreaterThan(0)
+  })
+})

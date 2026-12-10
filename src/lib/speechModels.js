@@ -11,8 +11,10 @@ export class SpeechModels {
     this.state = { tts: 'idle', stt: 'idle', spk: 'idle' }
   }
 
-  init() {
+  /** @param {{ ttsDevice?: 'auto' | 'cpu' }} [opts] */
+  init(opts = {}) {
     if (this.worker) return
+    this.opts = opts
     this.worker = this.createWorker()
     this.worker.onmessage = ({ data }) => {
       if (data.type === 'status') {
@@ -29,7 +31,18 @@ export class SpeechModels {
     this.worker.onerror = (e) => {
       for (const m of ['tts', 'stt', 'spk']) this.onStatus?.(m, { state: 'error', message: e.message ?? 'Speech worker failed' })
     }
-    this.worker.postMessage({ type: 'init' })
+    this.worker.postMessage({ type: 'init', ...opts })
+  }
+
+  /** Stop the worker (frees all model memory) and start again with new options. */
+  restart(opts = this.opts) {
+    this.worker?.terminate?.()
+    this.worker = null
+    for (const [, p] of this.pending) p.reject(new Error('Speech models restarting'))
+    this.pending.clear()
+    this.state = { tts: 'idle', stt: 'idle', spk: 'idle' }
+    for (const m of ['tts', 'stt', 'spk']) this.onStatus?.(m, { state: 'idle' })
+    this.init(opts)
   }
 
   ready(model) {

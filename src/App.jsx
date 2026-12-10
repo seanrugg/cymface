@@ -14,7 +14,7 @@ import { regionForTool, REGION_IDS } from './lib/brain.js'
 import BrainHud from './components/BrainHud.jsx'
 
 // ---- Settings that persist between sessions (per browser). ----
-const SAVED = ['skin', 'cymaticStyle', 'tts', 'engine', 'kokoroVoice', 'speed', 'systemVoice']
+const SAVED = ['skin', 'cymaticStyle', 'tts', 'engine', 'kokoroVoice', 'speed', 'systemVoice', 'voiceDevice']
 try {
   const saved = JSON.parse(localStorage.getItem('cymface.settings') || '{}')
   faceStore.getState().set(Object.fromEntries(Object.entries(saved).filter(([k]) => SAVED.includes(k))))
@@ -90,6 +90,37 @@ const conversation = createConversation({
   // Only when people are enrolled: explains the [Name] tags to Hermes.
   systemPrompt: () => (book.people.length ? SPEAKER_SYSTEM_PROMPT : ''),
 })
+
+// ---- Keep the conversation across a reload of this tab (e.g. Safari
+// reloading a page that uses a lot of memory). sessionStorage: this tab only,
+// cleared when the tab closes. ----
+try {
+  const saved = JSON.parse(sessionStorage.getItem('cymface.session') || 'null')
+  if (saved?.transcript?.length) {
+    conversation.history.push(...saved.history)
+    faceStore.getState().set({ transcript: saved.transcript, recovered: true })
+  }
+} catch {
+  // nothing to restore
+}
+faceStore.subscribe((s, prev) => {
+  if (s.transcript === prev.transcript) return
+  try {
+    sessionStorage.setItem('cymface.session', JSON.stringify({ transcript: s.transcript.slice(-60), history: conversation.history.slice(-40) }))
+  } catch {
+    // storage full; keep going
+  }
+})
+function clearConversation() {
+  conversation.stop()
+  conversation.history.length = 0
+  faceStore.getState().set({ transcript: [], streamingText: '', caption: '', recovered: false })
+  try {
+    sessionStorage.removeItem('cymface.session')
+  } catch {
+    // ignore
+  }
+}
 
 // ---- Always-listening mode: hear -> transcribe -> send. ----
 const listener = new Listener({
@@ -207,7 +238,7 @@ export default function App() {
   const [newPerson, setNewPerson] = useState('')
   const busy = s.state === 'thinking' || s.state === 'speaking'
 
-  useEffect(() => models.init(), [])
+  useEffect(() => models.init({ ttsDevice: faceStore.getState().voiceDevice }), [])
 
   // Hermes reachability, polled.
   useEffect(() => {
@@ -284,6 +315,14 @@ export default function App() {
           </p>
         )}
 
+        {s.recovered && (
+          <p className="hint">
+            The page reloaded; the conversation was restored.{' '}
+            <button type="button" className="link" onClick={() => s.set({ recovered: false })}>
+              Dismiss
+            </button>
+          </p>
+        )}
         <ol className="transcript" aria-label="Transcript">
           {s.transcript.map((m, i) => (
             <li key={i} className={m.role}>
@@ -331,6 +370,9 @@ export default function App() {
             </button>
             <button type="button" onClick={() => conversation.stop()} disabled={!busy}>
               Stop
+            </button>
+            <button type="button" onClick={clearConversation} disabled={!s.transcript.length} title="Start a new conversation">
+              Clear
             </button>
           </div>
         </form>
@@ -419,6 +461,20 @@ export default function App() {
               <label>
                 Speed {s.speed.toFixed(2)}×
                 <input type="range" min="0.8" max="1.3" step="0.05" value={s.speed} onChange={(e) => s.set({ speed: Number(e.target.value) })} />
+              </label>
+              <label>
+                Voice runs on
+                <select
+                  value={s.voiceDevice}
+                  onChange={(e) => {
+                    s.set({ voiceDevice: e.target.value })
+                    speaker.cancel()
+                    models.restart({ ttsDevice: e.target.value })
+                  }}
+                >
+                  <option value="auto">GPU when available (faster)</option>
+                  <option value="cpu">CPU (steadier memory)</option>
+                </select>
               </label>
               {!kokoroReady && <p className="hint">Until Kokoro is ready, replies use the system voice.</p>}
             </>

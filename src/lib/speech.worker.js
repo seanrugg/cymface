@@ -64,9 +64,9 @@ async function loadSPK() {
   status('spk', 'ready', { device: 'wasm' })
 }
 
-async function loadTTS(gpu) {
+async function loadTTS(gpu, prefer = 'auto') {
   if (!(await exists(`/models/${KOKORO_MODEL}/onnx/model_quantized.onnx`))) return status('tts', 'missing')
-  const useGpu = gpu && (await exists(`/models/${KOKORO_MODEL}/onnx/model.onnx`))
+  const useGpu = prefer !== 'cpu' && gpu && (await exists(`/models/${KOKORO_MODEL}/onnx/model.onnx`))
   const device = useGpu ? 'webgpu' : 'wasm'
   status('tts', 'loading', { pct: 0, device })
   tts = await KokoroTTS.from_pretrained(KOKORO_MODEL, { dtype: useGpu ? 'fp32' : 'q8', device, progress_callback: progress('tts') })
@@ -102,7 +102,7 @@ async function ensureVoice(id) {
 self.onmessage = async ({ data }) => {
   if (data.type === 'init') {
     const gpu = await webgpu()
-    loadTTS(gpu).catch((e) => status('tts', 'error', { message: e.message }))
+    loadTTS(gpu, data.ttsDevice).catch((e) => status('tts', 'error', { message: e.message }))
     loadSTT(gpu).catch((e) => status('stt', 'error', { message: e.message }))
     loadSPK().catch((e) => status('spk', 'error', { message: e.message }))
     return
