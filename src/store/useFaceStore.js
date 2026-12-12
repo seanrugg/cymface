@@ -76,6 +76,7 @@ export function createFaceStore(initial = {}) {
     state: 'idle',
     activity: '', // e.g. "Reasoning", "Using terminal"
     caption: '', // sentence being spoken now
+    showCaptions: true, // show that sentence over the face
     streamingText: '', // full reply so far, for the transcript
     transcript: [], // [{ role: 'user' | 'assistant', text }]
     error: '',
