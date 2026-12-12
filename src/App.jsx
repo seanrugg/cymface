@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import Scene from './components/Scene'
 import { faceStore, useFaceStore, SKINS, EDGES, TONE_STYLE } from './store/useFaceStore.js'
-import { createConversation } from './lib/conversation.js'
+import { createConversation, catchUpPrompt } from './lib/conversation.js'
 import { Speaker, localVoices } from './lib/speech.js'
 import { SpeechModels } from './lib/speechModels.js'
 import { AudioPlayer, Listener, unlockAudio } from './lib/audio.js'
@@ -12,6 +12,11 @@ import { checkHealth } from './lib/hermes.js'
 import { drive, stimulate } from './lib/drive.js'
 import { regionForTool, REGION_IDS } from './lib/brain.js'
 import BrainHud from './components/BrainHud.jsx'
+
+// Safari reloads a tab that uses a lot of memory, and its WebGPU keeps extra
+// copies of model weights, so "Automatic" runs the speech models on the CPU there.
+const SAFARI = typeof navigator !== 'undefined' && /^((?!chrome|chromium|crios|edg|android).)*safari/i.test(navigator.userAgent)
+const speechDevice = (setting) => (setting === 'auto' && SAFARI ? 'cpu' : setting)
 
 // ---- Settings that persist between sessions (per browser). ----
 const SAVED = ['skin', 'cymaticStyle', 'showBrain', 'edges', 'tts', 'engine', 'kokoroVoice', 'speed', 'systemVoice', 'voiceDevice']
@@ -89,6 +94,15 @@ const conversation = createConversation({
   onEvent,
   // Only when people are enrolled: explains the [Name] tags to Hermes.
   systemPrompt: () => (book.people.length ? SPEAKER_SYSTEM_PROMPT : ''),
+  // Remember a turn in progress, so a reload can say what was cut off.
+  onTurn: (phase, turn) => {
+    try {
+      if (phase === 'start') sessionStorage.setItem('cymface.pending', JSON.stringify({ display: turn.display, at: Date.now() }))
+      else sessionStorage.removeItem('cymface.pending')
+    } catch {
+      // storage unavailable
+    }
+  },
 })
 
 // ---- Keep the conversation across a reload of this tab (e.g. Safari
@@ -100,6 +114,10 @@ try {
     conversation.history.push(...saved.history)
     faceStore.getState().set({ transcript: saved.transcript, recovered: true })
   }
+  const pending = JSON.parse(sessionStorage.getItem('cymface.pending') || 'null')
+  sessionStorage.removeItem('cymface.pending')
+  if (pending?.display) faceStore.getState().set({ recovered: true, interrupted: pending.display })
+
 } catch {
   // nothing to restore
 }
@@ -114,7 +132,7 @@ faceStore.subscribe((s, prev) => {
 function clearConversation() {
   conversation.stop()
   conversation.history.length = 0
-  faceStore.getState().set({ transcript: [], streamingText: '', caption: '', recovered: false })
+  faceStore.getState().set({ transcript: [], streamingText: '', caption: '', recovered: false, interrupted: '' })
   try {
     sessionStorage.removeItem('cymface.session')
   } catch {
@@ -238,7 +256,7 @@ export default function App() {
   const [newPerson, setNewPerson] = useState('')
   const busy = s.state === 'thinking' || s.state === 'speaking'
 
-  useEffect(() => models.init({ ttsDevice: faceStore.getState().voiceDevice }), [])
+  useEffect(() => models.init({ ttsDevice: speechDevice(faceStore.getState().voiceDevice) }), [])
 
   // Hermes reachability, polled.
   useEffect(() => {
@@ -315,13 +333,34 @@ export default function App() {
           </p>
         )}
 
-        {s.recovered && (
+        {s.recovered && !s.interrupted && (
           <p className="hint">
             The page reloaded; the conversation was restored.{' '}
             <button type="button" className="link" onClick={() => s.set({ recovered: false })}>
               Dismiss
             </button>
           </p>
+        )}
+        {s.interrupted && (
+          <div className="notice" role="status">
+            <p>
+              The page reloaded while Hermes was answering: “{s.interrupted.length > 120 ? `${s.interrupted.slice(0, 120)}…` : s.interrupted}”
+              Hermes keeps working, but that reply can’t reach this page.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                const text = s.interrupted
+                s.set({ interrupted: '', recovered: false })
+                conversation.send(catchUpPrompt(text), { display: 'What was your reply? (the page reloaded)' })
+              }}
+            >
+              Ask Hermes for that reply
+            </button>{' '}
+            <button type="button" className="link" onClick={() => s.set({ interrupted: '', recovered: false })}>
+              Dismiss
+            </button>
+          </div>
         )}
         <ol className="transcript" aria-label="Transcript">
           {s.transcript.map((m, i) => (
@@ -463,16 +502,17 @@ export default function App() {
                 <input type="range" min="0.8" max="1.3" step="0.05" value={s.speed} onChange={(e) => s.set({ speed: Number(e.target.value) })} />
               </label>
               <label>
-                Voice runs on
+                Speech models run on
                 <select
                   value={s.voiceDevice}
                   onChange={(e) => {
                     s.set({ voiceDevice: e.target.value })
                     speaker.cancel()
-                    models.restart({ ttsDevice: e.target.value })
+                    models.restart({ ttsDevice: speechDevice(e.target.value) })
                   }}
                 >
-                  <option value="auto">GPU when available (faster)</option>
+                  <option value="auto">{SAFARI ? 'Automatic (CPU in Safari)' : 'Automatic (GPU when available)'}</option>
+                  <option value="gpu">GPU (faster, more memory)</option>
                   <option value="cpu">CPU (steadier memory)</option>
                 </select>
               </label>

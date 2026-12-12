@@ -11,8 +11,11 @@ const now = () => (typeof performance !== 'undefined' ? performance.now() : Date
 /**
  * @param {(type: 'send'|'reasoning'|'tool'|'content'|'error', detail?: any) => void} [onEvent]
  *   Fired for each Hermes event; the face uses it to stimulate the neural layer.
+ * @param {(phase: 'start'|'end', turn: { text: string, display: string }) => void} [onTurn]
+ *   Fired when a turn starts and when it ends (finished, failed or stopped).
+ *   A turn that started but never ended was cut off, e.g. by a page reload.
  */
-export function createConversation({ store, speaker, stream = streamChat, maxTurns = 20, systemPrompt, onEvent = () => {} }) {
+export function createConversation({ store, speaker, stream = streamChat, maxTurns = 20, systemPrompt, onEvent = () => {}, onTurn = () => {} }) {
   let controller = null
   let streaming = false
   const history = [] // OpenAI-format messages; chat completions is stateless
@@ -48,6 +51,8 @@ export function createConversation({ store, speaker, stream = streamChat, maxTur
     })
 
     onEvent('send', text)
+    const turn = { text, display: meta.display ?? text }
+    onTurn('start', turn)
     const splitter = new SentenceSplitter()
     let reply = ''
     streaming = true
@@ -76,6 +81,7 @@ export function createConversation({ store, speaker, stream = streamChat, maxTur
       onEvent('error', err)
       store.getState().set({ state: 'idle', activity: '', caption: '', error: err.message, tone: 'concerned', toneAt: now() })
     } finally {
+      onTurn('end', turn)
       if (controller === ac) {
         streaming = false
         controller = null
@@ -104,4 +110,16 @@ export function createConversation({ store, speaker, stream = streamChat, maxTur
   }
 
   return { send, stop, history, isBusy: () => controller !== null }
+}
+
+/**
+ * What to ask after a page reload cut a reply off. Hermes keeps working when
+ * the page goes away, but its reply has nowhere to go; this asks for it again.
+ */
+export function catchUpPrompt(display) {
+  return (
+    `The cymface page reloaded while you were answering my last message ("${display.slice(0, 300)}"), ` +
+    'so your reply never reached me. If you finished, give me your reply again; you can find it in your ' +
+    'recent session history, or as your latest "said:" record in LTMS. If you are still working on it, say so briefly.'
+  )
 }
