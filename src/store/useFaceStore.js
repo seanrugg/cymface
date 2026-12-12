@@ -76,6 +76,8 @@ export function createFaceStore(initial = {}) {
     heard: null, // { name, score } last identification
     typingAs: '',
     online: null, // null = unknown
+    recovered: false, // the page reloaded and the conversation was restored
+    interrupted: '', // the message whose reply a reload cut off ('' = none)
     tone: 'neutral', // tone of the sentence being spoken (see TONE_STYLE)
     toneAt: 0, // performance.now() when tone was set
     ...initial,

@@ -110,3 +110,27 @@ describe('store', () => {
 })
 
 vi.setConfig({ testTimeout: 10000 })
+
+describe('cut-off turns', () => {
+  it('reports start and end of every turn, so a reload can tell one was cut off', async () => {
+    const { createConversation } = await import('../src/lib/conversation.js')
+    const { createFaceStore } = await import('../src/store/useFaceStore.js')
+    const store = createFaceStore()
+    const speaker = { enqueue() {}, drain: async () => {}, cancel() {} }
+    const phases = []
+    const stream = async function* () {
+      yield { type: 'content', text: 'Done.' }
+      yield { type: 'done' }
+    }
+    const convo = createConversation({ store, speaker, stream, onTurn: (phase, t) => phases.push([phase, t.display]) })
+    await convo.send('[Sean] Run mission 3', { display: 'Run mission 3' })
+    expect(phases).toEqual([['start', 'Run mission 3'], ['end', 'Run mission 3']])
+  })
+  it('asks Hermes for the lost reply, naming the message and where to find it', async () => {
+    const { catchUpPrompt } = await import('../src/lib/conversation.js')
+    const p = catchUpPrompt('Please continue with mission 3 for Vector.')
+    expect(p).toContain('Please continue with mission 3 for Vector.')
+    expect(p).toMatch(/reloaded/)
+    expect(p).toMatch(/LTMS/)
+  })
+})

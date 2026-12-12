@@ -73,9 +73,9 @@ async function loadTTS(gpu, prefer = 'auto') {
   status('tts', 'ready', { device })
 }
 
-async function loadSTT(gpu) {
+async function loadSTT(gpu, prefer = 'auto') {
   if (!(await exists(`/models/${WHISPER_MODEL}/onnx/encoder_model_quantized.onnx`))) return status('stt', 'missing')
-  const useGpu = gpu && (await exists(`/models/${WHISPER_MODEL}/onnx/encoder_model.onnx`))
+  const useGpu = prefer !== 'cpu' && gpu && (await exists(`/models/${WHISPER_MODEL}/onnx/encoder_model.onnx`))
   const device = useGpu ? 'webgpu' : 'wasm'
   status('stt', 'loading', { pct: 0, device })
   asr = await pipeline('automatic-speech-recognition', WHISPER_MODEL, {
@@ -103,7 +103,7 @@ self.onmessage = async ({ data }) => {
   if (data.type === 'init') {
     const gpu = await webgpu()
     loadTTS(gpu, data.ttsDevice).catch((e) => status('tts', 'error', { message: e.message }))
-    loadSTT(gpu).catch((e) => status('stt', 'error', { message: e.message }))
+    loadSTT(gpu, data.ttsDevice).catch((e) => status('stt', 'error', { message: e.message }))
     loadSPK().catch((e) => status('spk', 'error', { message: e.message }))
     return
   }
