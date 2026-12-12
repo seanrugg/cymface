@@ -408,7 +408,7 @@ export default function App() {
             <label htmlFor="person" className="sr-only">
               Name of the person to enroll
             </label>
-            <input id="person" value={newPerson} onChange={(e) => setNewPerson(e.target.value)} placeholder="Name, e.g. Devy" />
+            <input id="person" value={newPerson} onChange={(e) => setNewPerson(e.target.value)} placeholder="Name, e.g. Alex" />
             <button type="submit" disabled={!newPerson.trim() || !!s.enrolling || s.models.spk?.state !== 'ready'}>
               Enroll by voice
             </button>

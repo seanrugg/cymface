@@ -113,7 +113,7 @@ sent anywhere.
   released (the macOS mic indicator goes off).
 - **Who is talking:** under **People**, enroll each person by voice (three
   sentences each). Every utterance is then matched to a voice, and Hermes
-  receives it tagged, e.g. `[Devy] Tell me a story`, with a system note
+  receives it tagged, e.g. `[Alex] Tell me a story`, with a system note
   explaining the tags, so it can keep track of who said what. A voice that
   doesn't clearly match anyone is tagged `[Unknown speaker]` instead of
   guessed. **Voice profiles are biometric data:** they stay in this browser on

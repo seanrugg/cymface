@@ -11,17 +11,17 @@ const voice = () => Array.from({ length: 256 }, () => rng() * 2 - 1)
 const utter = (v, noise = 0.6) => v.map((x) => x + (rng() * 2 - 1) * noise)
 
 describe('SpeakerBook', () => {
-  const sean = voice(), devy = voice(), stranger = voice()
+  const sean = voice(), alex = voice(), stranger = voice()
   const book = new SpeakerBook()
   for (let i = 0; i < 3; i++) {
     book.add('Sean', utter(sean))
-    book.add('Devy', utter(devy))
+    book.add('Alex', utter(alex))
   }
 
   it('recognizes enrolled people from new utterances', () => {
     for (let i = 0; i < 10; i++) {
       expect(book.identify(utter(sean), 2).name).toBe('Sean')
-      expect(book.identify(utter(devy), 2).name).toBe('Devy')
+      expect(book.identify(utter(alex), 2).name).toBe('Alex')
     }
   })
 
@@ -34,22 +34,22 @@ describe('SpeakerBook', () => {
   })
 
   it('needs a clear lead over the next person', () => {
-    const mix = sean.map((x, i) => (x + devy[i]) / 2) // halfway between two people
+    const mix = sean.map((x, i) => (x + alex[i]) / 2) // halfway between two people
     expect(book.identify(mix, 2).name).toBeNull()
   })
 
   it('round-trips through JSON and can forget a person', () => {
     const copy = new SpeakerBook(JSON.parse(JSON.stringify(book)))
-    expect(copy.identify(utter(devy), 2).name).toBe('Devy')
-    copy.remove('Devy')
-    expect(copy.has('Devy')).toBe(false)
-    expect(copy.identify(utter(devy), 2).name).toBeNull()
+    expect(copy.identify(utter(alex), 2).name).toBe('Alex')
+    copy.remove('Alex')
+    expect(copy.has('Alex')).toBe(false)
+    expect(copy.identify(utter(alex), 2).name).toBeNull()
   })
 
   it('centroid is unit length and cosine is symmetric', () => {
     const c = centroid([sean, utter(sean)])
     expect(Math.hypot(...c)).toBeCloseTo(1, 6)
-    expect(cosine(sean, devy)).toBeCloseTo(cosine(devy, sean), 10)
+    expect(cosine(sean, alex)).toBeCloseTo(cosine(alex, sean), 10)
     expect(MIN_SCORE).toBeGreaterThan(0.39) // above the worst different-voice pair measured with real embeddings
   })
 })
@@ -63,14 +63,14 @@ describe('tagging messages for Hermes', () => {
     let sent
     const stream = async function* ({ messages }) {
       sent = messages
-      yield { type: 'content', text: 'Hi Devy.' }
+      yield { type: 'content', text: 'Hi Alex.' }
       yield { type: 'done' }
     }
     const convo = createConversation({ store, speaker, stream, systemPrompt: () => 'TAGS' })
-    await convo.send(tagged('Tell me a story', 'Devy'), { display: 'Tell me a story', speaker: 'Devy' })
+    await convo.send(tagged('Tell me a story', 'Alex'), { display: 'Tell me a story', speaker: 'Alex' })
     expect(sent[0]).toEqual({ role: 'system', content: 'TAGS' })
-    expect(sent[1]).toEqual({ role: 'user', content: '[Devy] Tell me a story' })
-    expect(store.getState().transcript[0]).toEqual({ role: 'user', text: 'Tell me a story', speaker: 'Devy' })
+    expect(sent[1]).toEqual({ role: 'user', content: '[Alex] Tell me a story' })
+    expect(store.getState().transcript[0]).toEqual({ role: 'user', text: 'Tell me a story', speaker: 'Alex' })
     expect(tagged('hi', null)).toBe('[Unknown speaker] hi')
   })
 })
