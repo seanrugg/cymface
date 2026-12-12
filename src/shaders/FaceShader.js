@@ -50,6 +50,8 @@ export function createFaceUniforms() {
     uLiner: { value: 0 },
     // Face outline: 0 solid, 1 dissolved into cymatic lines.
     uEdgeMode: { value: 0 },
+    // Eyes: 1 defined (crisp lid edge, lid line, socket shade), 0 soft (blend into the face).
+    uEyeEdge: { value: 1 },
   }
 }
 
@@ -59,12 +61,18 @@ export const rigChunk = /* glsl */ `
   attribute float aCorner;
   attribute float aBrow;
   attribute float aBrowInner;
+  attribute float aLip;
   uniform float uJaw, uBlink, uWide, uRound, uSmile, uBrow, uConcern, uMorph;
 
   mat3 rotX(float a) { float c = cos(a), s = sin(a); return mat3(1.0, 0.0, 0.0, 0.0, c, s, 0.0, -s, c); }
 
   // Deform a mesh-space point (cm). Returns the new point; rotates n with the jaw.
   vec3 rig(vec3 p, inout vec3 n) {
+    // Smaller lips: the mesh's lips are ~4.9 x 2 cm, which reads large on this
+    // face. Pull them in toward the mouth line (y -4.25): 12% narrower, 22%
+    // thinner. Done in the rig, so the mouth's inside stays matched to them.
+    p.x *= 1.0 - 0.12 * aLip;
+    p.y = mix(p.y, -4.25, 0.22 * aLip);
     float c = abs(aCorner);
     // Mouth shape and expression at the corners.
     p.x += aCorner * (uWide * 0.45 + max(uSmile, 0.0) * 0.22 - uRound * 0.55);
@@ -101,7 +109,6 @@ export const vertexShader = /* glsl */ `
   ${rigChunk}
   ${chladniChunk}
   attribute float aEye;
-  attribute float aLip;
   attribute float aEdge;
   attribute vec2 aEyeLocal;
   uniform float uTime, uAmp, uRipple, uChN, uChM, uEdgeMode;
@@ -149,7 +156,7 @@ export const fragmentShader = /* glsl */ `
   ${chladniChunk}
   uniform float uTime, uBlink, uEyeGlow, uChN, uChM, uChAmp, uRipple, uLevel;
   uniform vec4 uStyleW;
-  uniform float uHuman, uBlush, uStubble, uLiner, uEdgeMode;
+  uniform float uHuman, uBlush, uStubble, uLiner, uEdgeMode, uEyeEdge;
   uniform vec2 uGaze;
   uniform vec3 uBase, uRim, uStateColor, uLips, uBrows, uIris;
   uniform vec3 uRegionPos[7];
@@ -254,7 +261,17 @@ export const fragmentShader = /* glsl */ `
     }
 
     // Eye geometry, shared by both looks.
-    float eyeMask = smoothstep(0.75, 1.0, vEye) * (1.0 - uBlink);
+    // The eye opening: aEye is 1 on the lid ring, so it is exactly 1 across the
+    // opening and falls off over the next ring of triangles. Defined cuts a crisp,
+    // anti-aliased edge right at the lids; Soft fades it out across that ring.
+    float fw = max(fwidth(vEye), 0.002);
+    float crisp = smoothstep(0.965 - fw, 0.965 + fw, vEye);
+    float eyeShape = mix(smoothstep(0.5, 1.0, vEye), crisp, uEyeEdge);
+    float eyeMask = eyeShape * (1.0 - uBlink);
+    float lidLine = uEyeEdge * smoothstep(0.8, 0.94, vEye) * (1.0 - crisp); // thin line just outside the lids
+    float socket = uEyeEdge * smoothstep(0.25, 0.85, vEye) * (1.0 - crisp); // soft shade around the eye
+    // Lips: the lip weight spreads past the lips, so only its core counts.
+    float lipMask = smoothstep(0.5, 0.92, vLip);
     vec2 e = vEyeLocal - uGaze * 0.38;
     float r = length(e * vec2(1.0, 1.15));
     float iris = smoothstep(0.43, 0.38, r);
@@ -279,14 +296,18 @@ export const fragmentShader = /* glsl */ `
       // Solid at the silhouette (unless the edges are cymatic) and the lips.
       gAlpha = clamp(0.36 + fres * 0.55 * (1.0 - uEdgeMode * band) + grid * 0.2 + nodal * 0.3 + spec * 0.3 + length(rings) * 0.4, 0.0, 1.0);
       vec3 lipColor = mix(uBase * 1.6, uRim, 0.25) + mix(uRim, uStateColor, 0.5) * (0.25 + uLevel * 0.9) * fres;
-      gColor = mix(gColor, lipColor + mix(uRim, uStateColor, 0.5) * uLevel * 0.35, vLip * 0.85);
-      gAlpha = mix(gAlpha, 1.0, smoothstep(0.2, 0.7, vLip));
-      vec3 eye = uStateColor * 0.35 * uEyeGlow;
+      gColor = mix(gColor, lipColor + mix(uRim, uStateColor, 0.5) * uLevel * 0.35, lipMask * 0.85);
+      gAlpha = mix(gAlpha, 1.0, lipMask);
+      gColor *= 1.0 - socket * 0.3;
+      gColor = mix(gColor, vec3(0.015), lidLine * 0.85);
+      gAlpha = max(gAlpha, lidLine * 0.9);
+      // Soft: the almond fades into the face and only the glowing iris stays.
+      vec3 eye = mix(gColor * 1.15, uStateColor * 0.35 * uEyeGlow, 0.25 + 0.75 * uEyeEdge);
       eye = mix(eye, uStateColor * 1.7 * uEyeGlow, iris);
       eye = mix(eye, vec3(0.01), pupil);
       eye += vec3(catchLight) * 0.9;
       gColor = mix(gColor, eye, eyeMask);
-      gAlpha = mix(gAlpha, 1.0, smoothstep(0.75, 1.0, vEye));
+      gAlpha = mix(gAlpha, 1.0, eyeShape);
     }
 
     // ---------------- Human skins: opaque, lit like skin, cymatics on top.
@@ -298,7 +319,7 @@ export const fragmentShader = /* glsl */ `
       float cheek = exp(-(pow(abs(vMesh.x) - 4.2, 2.0) + pow(vMesh.y + 1.6, 2.0)) / 4.5);
       skin = mix(skin, skin * vec3(1.08, 0.78, 0.76), cheek * uBlush);
       // Beard shadow below the nose, away from the lips.
-      float beard = smoothstep(-2.4, -3.6, vMesh.y) * (1.0 - smoothstep(5.2, 6.8, abs(vMesh.x))) * (1.0 - smoothstep(0.15, 0.5, vLip));
+      float beard = smoothstep(-2.4, -3.6, vMesh.y) * (1.0 - smoothstep(5.2, 6.8, abs(vMesh.x))) * (1.0 - smoothstep(0.3, 0.6, vLip));
       float speck = smoothstep(0.45, 0.75, vnoise(vMesh * 30.0));
       skin *= 1.0 - uStubble * beard * (0.18 + 0.3 * speck);
       // Brows: a band of hair along the brow line, fuller toward the nose.
@@ -311,7 +332,8 @@ export const fragmentShader = /* glsl */ `
       float lid = smoothstep(0.45, 0.8, vEye) * (1.0 - smoothstep(0.93, 1.0, vEye));
       skin *= 1.0 - lid * (0.25 + uLiner * 0.45);
       // Lips.
-      skin = mix(skin, uLips * (0.92 + 0.1 * pores), smoothstep(0.25, 0.75, vLip));
+      skin = mix(skin, uLips * (0.92 + 0.1 * pores), smoothstep(0.42, 0.85, vLip));
+      skin *= 1.0 - socket * 0.12;
 
       // Light: wrapped diffuse (light bleeds into the shadow like real skin),
       // a reddish band at the terminator, a cool fill and a soft rim.
@@ -319,7 +341,7 @@ export const fragmentShader = /* glsl */ `
       float wrap = clamp((nl + 0.35) / 1.35, 0.0, 1.0);
       vec3 sss = vec3(0.9, 0.3, 0.22) * smoothstep(0.0, 0.45, wrap) * (1.0 - smoothstep(0.45, 0.95, wrap)) * 0.22;
       float fill = max(dot(N, normalize(vec3(-0.7, 0.1, 0.6))), 0.0) * 0.22;
-      float oil = 0.12 + 0.18 * smoothstep(0.3, 0.8, vLip);
+      float oil = 0.12 + 0.18 * lipMask;
       float spec = pow(max(dot(reflect(-L, N), V), 0.0), 22.0) * oil;
       hColor = skin * (0.1 + wrap * 0.9 + fill) + sss + uRim * (spec + fres * 0.12);
 
@@ -327,11 +349,12 @@ export const fragmentShader = /* glsl */ `
       hColor += uStateColor * 0.012 + under * 0.05 + rings * 0.3;
       hColor += cym * glowLine * uChAmp * 0.28 + plasmaColor * plasma * uChAmp * 0.3;
       hColor = mix(hColor, sandColor * sandColor * (0.25 + wrap * 0.75), sandG * 0.85); // linear-light sand
-      hColor += mix(uRim, uStateColor, 0.5) * uLevel * 0.12 * smoothstep(0.3, 0.8, vLip);
+      hColor += mix(uRim, uStateColor, 0.5) * uLevel * 0.12 * lipMask;
 
       // Human eyes: white, a colored iris with a dark rim and fibres, pupil.
       // The mood colors a thin ring inside the iris.
       vec3 sclera = vec3(0.72, 0.68, 0.64) * (0.75 + wrap * 0.25);
+      sclera = mix(skin * (0.4 + wrap * 0.6), sclera, 0.6 + 0.4 * uEyeEdge); // Soft: whites lean toward the skin
       float fibres = 0.75 + 0.25 * vnoise(vec3(atan(e.y, e.x) * 6.0, r * 4.0, 0.0));
       vec3 irisC = uIris * fibres * (0.7 + 0.5 * smoothstep(0.38, 0.2, r));
       irisC = mix(irisC, irisC * 0.35, smoothstep(0.33, 0.42, r)); // limbal ring

@@ -30,6 +30,9 @@ thinks, speaks and listens in step with a local Hermes Agent:
   is hidden but keeps firing.
 - **Show brain:** hide the brain on a glass skin. Neurons still fire, light the
   skin and drive the cymatics.
+- **Eyes:** Defined cuts a crisp edge at the lids with a thin lid line and a
+  soft socket shade; Soft fades the eye into the face, so on glass skins only
+  the glowing iris stays.
 - **Face edges:** Solid keeps the face's outline; Cymatic dissolves the border
   into moving nodal lines and ripples, so the edge of the face is the pattern.
 - **Mouth:** shaped per letter of each spoken word (open, spread, rounded).

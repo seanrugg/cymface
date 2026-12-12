@@ -36,7 +36,7 @@ function buildGeometry(f) {
 // triangles that used to close the mouth.
 function buildCavity(face, faceGeo) {
   const g = new THREE.BufferGeometry()
-  for (const name of ['position', 'normal', 'aJaw', 'aBlink', 'aCorner', 'aBrow', 'aBrowInner']) g.setAttribute(name, faceGeo.getAttribute(name))
+  for (const name of ['position', 'normal', 'aJaw', 'aBlink', 'aCorner', 'aBrow', 'aBrowInner', 'aLip']) g.setAttribute(name, faceGeo.getAttribute(name))
   g.setIndex(face.mouthIndices)
   return g
 }
@@ -82,7 +82,7 @@ export default function FaceMesh() {
     const dt = Math.min(rawDt, 0.1)
     const t = clock.getElapsedTime()
     const now = performance.now() / 1000
-    const { state, skin, cymaticStyle, tone, toneAt, edges } = faceStore.getState()
+    const { state, skin, cymaticStyle, tone, toneAt, edges, eyes } = faceStore.getState()
     const a = anim.current
     const u = uniforms
     const sk = SKINS[skin] ?? SKINS.hermes
@@ -259,6 +259,7 @@ export default function FaceMesh() {
       u.uLiner.value = damp(u.uLiner.value, sk.liner, 4, dt)
     }
     u.uEdgeMode.value = damp(u.uEdgeMode.value, edges === 'cymatic' ? 1 : 0, 4, dt)
+    u.uEyeEdge.value = damp(u.uEyeEdge.value, eyes === 'soft' ? 0 : 1, 4, dt)
     u.uStateColor.value.lerp(tmpColor.set(color), 1 - Math.exp(-3 * dt))
 
     // --- Head: drift, mood tilt, nods on stressed words, a lean while thinking.
