@@ -36,6 +36,17 @@ export function createFaceUniforms() {
     uBase: { value: new THREE.Color('#14110c') },
     uRim: { value: new THREE.Color('#f2d27a') },
     uStateColor: { value: new THREE.Color('#4a8cff') },
+    // Human skins (0 = glass, 1 = human; blended while switching).
+    uHuman: { value: 0 },
+    uMorph: { value: 0 }, // −1 softer jaw, fuller lips .. +1 wider jaw, heavier brow
+    uLips: { value: new THREE.Color('#9c5d55') },
+    uBrows: { value: new THREE.Color('#3a2a20') },
+    uIris: { value: new THREE.Color('#5a4030') },
+    uBlush: { value: 0 },
+    uStubble: { value: 0 },
+    uLiner: { value: 0 },
+    // Face outline: 0 solid, 1 dissolved into cymatic lines.
+    uEdgeMode: { value: 0 },
   }
 }
 
@@ -45,7 +56,7 @@ export const rigChunk = /* glsl */ `
   attribute float aCorner;
   attribute float aBrow;
   attribute float aBrowInner;
-  uniform float uJaw, uBlink, uWide, uRound, uSmile, uBrow, uConcern;
+  uniform float uJaw, uBlink, uWide, uRound, uSmile, uBrow, uConcern, uMorph;
 
   mat3 rotX(float a) { float c = cos(a), s = sin(a); return mat3(1.0, 0.0, 0.0, 0.0, c, s, 0.0, -s, c); }
 
@@ -59,6 +70,8 @@ export const rigChunk = /* glsl */ `
     // Brows.
     p.y += aBrow * uBrow * 0.5 + aBrowInner * uConcern * 0.45;
     p.x -= sign(p.x) * aBrowInner * max(-uConcern, 0.0) * 0.25;
+    // Skin shape: a wider jaw (+) or a narrower one (−) below the cheekbones.
+    p.x *= 1.0 + smoothstep(-1.5, -7.0, p.y) * (max(uMorph, 0.0) * 0.07 - max(-uMorph, 0.0) * 0.05);
     // Jaw hinge near the ear.
     vec3 pivot = vec3(0.0, -1.0, 0.0);
     // At rest the jaw closes slightly so the lips meet; fully open is ~20 degrees.
@@ -86,9 +99,12 @@ export const vertexShader = /* glsl */ `
   ${chladniChunk}
   attribute float aEye;
   attribute float aLip;
+  attribute float aEdge;
   attribute vec2 aEyeLocal;
-  uniform float uTime, uAmp, uStyle, uChN, uChM;
+  uniform float uTime, uAmp, uStyle, uChN, uChM, uEdgeMode;
   varying float vLip;
+  varying float vBrow;
+  varying float vEdge;
   varying vec2 vUv;
   varying vec2 vEyeLocal;
   varying vec3 vNormalV;
@@ -100,15 +116,24 @@ export const vertexShader = /* glsl */ `
     vUv = uv;
     vEye = aEye;
     vLip = aLip;
+    vBrow = aBrow;
+    vEdge = aEdge;
     vEyeLocal = aEyeLocal;
     vec3 n = normal;
     vec3 p = rig(position, n);
+    p.z += aBrow * max(uMorph, 0.0) * 0.35; // heavier brow ridge
+    p += n * aLip * max(-uMorph, 0.0) * 0.12; // fuller lips
     vMesh = p;
 
     // The skin vibrates: antinodes of the Chladni pattern push out, nodes stay put.
     float f = chladni(p, uChN, uChM);
     if (uStyle > 1.5) f += 0.6 * sin(length(p.xy - vec2(0.0, -4.3)) * 1.4 - uTime * 5.0); // mixed: + ripple from the mouth
-    p += n * f * uAmp * 0.12 * (1.0 - aEye) * (1.0 - aLip);
+    // With cymatic edges the border vibrates harder and its outline ripples.
+    float band = (1.0 - smoothstep(0.0, 2.6, aEdge)) * uEdgeMode;
+    p += n * f * uAmp * 0.12 * (1.0 - aEye) * (1.0 - aLip) * (1.0 + band * 2.5);
+    vec2 out2 = normalize(p.xy - vec2(0.0, -0.6) + 1e-4);
+    float around = atan(out2.y, out2.x);
+    p.xy += out2 * band * (0.18 * sin(around * 9.0 + uTime * 1.3) + f * uAmp * 0.35);
 
     vec4 mv = modelViewMatrix * vec4(p, 1.0);
     vViewPos = mv.xyz;
@@ -120,8 +145,9 @@ export const vertexShader = /* glsl */ `
 export const fragmentShader = /* glsl */ `
   ${chladniChunk}
   uniform float uTime, uBlink, uEyeGlow, uChN, uChM, uChAmp, uStyle, uLevel;
+  uniform float uHuman, uBlush, uStubble, uLiner, uEdgeMode;
   uniform vec2 uGaze;
-  uniform vec3 uBase, uRim, uStateColor;
+  uniform vec3 uBase, uRim, uStateColor, uLips, uBrows, uIris;
   uniform vec3 uRegionPos[7];
   uniform vec3 uRegionCol[7];
   uniform float uRegionLvl[7];
@@ -130,6 +156,8 @@ export const fragmentShader = /* glsl */ `
   uniform float uPulseAge[8];
   uniform float uPulseStr[8];
   varying float vLip;
+  varying float vBrow;
+  varying float vEdge;
   varying vec2 vUv;
   varying vec2 vEyeLocal;
   varying vec3 vNormalV;
@@ -137,23 +165,40 @@ export const fragmentShader = /* glsl */ `
   varying vec3 vMesh;
   varying float vEye;
 
+  float hash(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+  float vnoise(vec3 p) {
+    vec3 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(mix(hash(i), hash(i + vec3(1, 0, 0)), f.x), mix(hash(i + vec3(0, 1, 0)), hash(i + vec3(1, 1, 0)), f.x), f.y),
+               mix(mix(hash(i + vec3(0, 0, 1)), hash(i + vec3(1, 0, 1)), f.x), mix(hash(i + vec3(0, 1, 1)), hash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+  }
+
   void main() {
-    if (!gl_FrontFacing) { gl_FragColor = vec4(0.015, 0.012, 0.02, 1.0); return; } // inside the mouth
+    // Cymatics: the Chladni pattern, shared by every skin.
+    float f = chladni(vMesh, uChN, uChM);
+    if (uStyle > 1.5) f += 0.6 * sin(length(vMesh.xy - vec2(0.0, -4.3)) * 1.4 - uTime * 5.0);
+    float width = uStyle > 0.5 && uStyle < 1.5 ? 0.09 : 0.16; // crystalline: finer lines
+    float nodalLine = smoothstep(width, 0.0, abs(f));
+    float nodal = nodalLine * uChAmp;
+    vec3 cym = mix(uStateColor, vec3(1.0), 0.3);
+
+    // Cymatic edges: near the border the face is only the pattern: nodal lines
+    // plus ripples running along the outline, like sand at the rim of a plate.
+    float band = 1.0 - smoothstep(0.0, 2.6, vEdge);
+    float ripple = smoothstep(0.32, 0.0, abs(sin(vEdge * 4.2 - uTime * 2.2 + f * 1.5)));
+    float edgeLines = max(nodalLine, ripple * 0.85);
+    float keep = mix(1.0, mix(1.0, edgeLines, pow(band, 0.6)), uEdgeMode);
+
+    if (!gl_FrontFacing) { // inside the mouth
+      if (keep < 0.05) discard;
+      gl_FragColor = vec4(0.015, 0.012, 0.02, keep);
+      return;
+    }
 
     vec3 N = normalize(vNormalV);
     vec3 V = normalize(-vViewPos);
     vec3 L = normalize(vec3(0.4, 0.6, 0.8));
-    float diff = max(dot(N, L), 0.0) * 0.8 + 0.2;
-    float spec = pow(max(dot(reflect(-L, N), V), 0.0), 32.0) * 0.45;
     float fres = pow(1.0 - max(dot(N, V), 0.0), 2.5);
-    vec3 base = mix(uBase, uStateColor * 0.25, 0.18);
-    vec3 color = base * diff + mix(uRim, uStateColor, 0.35) * (spec + fres * 0.7);
-
-    // Skin grid.
-    float a = abs(fract(vUv.x * 18.0 + sin(vUv.y * 9.0) * 0.6) - 0.5);
-    float b = abs(fract(vUv.y * 18.0 + sin(vUv.x * 9.0) * 0.6) - 0.5);
-    float grid = smoothstep(0.03, 0.0, min(a, b));
-    color += uStateColor * grid * 0.1;
 
     // Brain light under the skin: each active region glows through the skin above it.
     vec3 under = vec3(0.0);
@@ -172,37 +217,103 @@ export const fragmentShader = /* glsl */ `
       float ring = exp(-pow(dist - r, 2.0) / 0.35) * (1.0 - age / 2.4) * uPulseStr[i];
       rings += uPulseCol[i] * ring;
     }
-    color += under * 0.55 + rings * 0.9;
 
-    // Cymatics: glowing nodal lines of the Chladni pattern, plus a faint fill on the antinodes.
-    float f = chladni(vMesh, uChN, uChM);
-    if (uStyle > 1.5) f += 0.6 * sin(length(vMesh.xy - vec2(0.0, -4.3)) * 1.4 - uTime * 5.0);
-    float width = uStyle > 0.5 && uStyle < 1.5 ? 0.09 : 0.16; // crystalline: finer lines
-    float nodal = smoothstep(width, 0.0, abs(f)) * uChAmp;
-    vec3 cym = mix(uStateColor, vec3(1.0), 0.3);
-    color += cym * (nodal * 1.1 + abs(f) * 0.04 * uChAmp);
-
-    // Translucent skin: the brain shows through, solid at the silhouette and the lips.
-    float alpha = clamp(0.36 + fres * 0.55 + grid * 0.2 + nodal * 0.3 + spec * 0.3 + length(rings) * 0.4, 0.0, 1.0);
-
-    // Lips: solid, with a rim that brightens with the voice.
-    vec3 lipColor = mix(uBase * 1.6, uRim, 0.25) + mix(uRim, uStateColor, 0.5) * (0.25 + uLevel * 0.9) * fres;
-    color = mix(color, lipColor + mix(uRim, uStateColor, 0.5) * uLevel * 0.35, vLip * 0.85);
-    alpha = mix(alpha, 1.0, smoothstep(0.2, 0.7, vLip));
-
-    // Eyes: glowing sclera, iris ring and pupil that follow the gaze. Opaque.
+    // Eye geometry, shared by both looks.
     float eyeMask = smoothstep(0.75, 1.0, vEye) * (1.0 - uBlink);
     vec2 e = vEyeLocal - uGaze * 0.38;
     float r = length(e * vec2(1.0, 1.15));
     float iris = smoothstep(0.43, 0.38, r);
     float pupil = smoothstep(0.19, 0.15, r);
     float catchLight = smoothstep(0.07, 0.03, length(e - vec2(0.12, 0.12)));
-    vec3 eye = uStateColor * 0.35 * uEyeGlow;
-    eye = mix(eye, uStateColor * 1.7 * uEyeGlow, iris);
-    eye = mix(eye, vec3(0.01), pupil);
-    eye += vec3(catchLight) * 0.9;
-    color = mix(color, eye, eyeMask);
-    alpha = mix(alpha, 1.0, smoothstep(0.75, 1.0, vEye));
+
+    // ---------------- Glass skins: translucent, the brain shows through.
+    vec3 gColor;
+    float gAlpha;
+    {
+      float diff = max(dot(N, L), 0.0) * 0.8 + 0.2;
+      float spec = pow(max(dot(reflect(-L, N), V), 0.0), 32.0) * 0.45;
+      vec3 base = mix(uBase, uStateColor * 0.25, 0.18);
+      gColor = base * diff + mix(uRim, uStateColor, 0.35) * (spec + fres * 0.7);
+      float a = abs(fract(vUv.x * 18.0 + sin(vUv.y * 9.0) * 0.6) - 0.5);
+      float b = abs(fract(vUv.y * 18.0 + sin(vUv.x * 9.0) * 0.6) - 0.5);
+      float grid = smoothstep(0.03, 0.0, min(a, b));
+      gColor += uStateColor * grid * 0.1;
+      gColor += under * 0.55 + rings * 0.9;
+      gColor += cym * (nodal * 1.1 + abs(f) * 0.04 * uChAmp);
+      // Solid at the silhouette (unless the edges are cymatic) and the lips.
+      gAlpha = clamp(0.36 + fres * 0.55 * (1.0 - uEdgeMode * band) + grid * 0.2 + nodal * 0.3 + spec * 0.3 + length(rings) * 0.4, 0.0, 1.0);
+      vec3 lipColor = mix(uBase * 1.6, uRim, 0.25) + mix(uRim, uStateColor, 0.5) * (0.25 + uLevel * 0.9) * fres;
+      gColor = mix(gColor, lipColor + mix(uRim, uStateColor, 0.5) * uLevel * 0.35, vLip * 0.85);
+      gAlpha = mix(gAlpha, 1.0, smoothstep(0.2, 0.7, vLip));
+      vec3 eye = uStateColor * 0.35 * uEyeGlow;
+      eye = mix(eye, uStateColor * 1.7 * uEyeGlow, iris);
+      eye = mix(eye, vec3(0.01), pupil);
+      eye += vec3(catchLight) * 0.9;
+      gColor = mix(gColor, eye, eyeMask);
+      gAlpha = mix(gAlpha, 1.0, smoothstep(0.75, 1.0, vEye));
+    }
+
+    // ---------------- Human skins: opaque, lit like skin, cymatics on top.
+    vec3 hColor = vec3(0.0);
+    if (uHuman > 0.001) {
+      float pores = vnoise(vMesh * 7.0) * 0.6 + vnoise(vMesh * 23.0) * 0.4;
+      vec3 skin = uBase * (0.9 + 0.12 * pores);
+      // Cheeks.
+      float cheek = exp(-(pow(abs(vMesh.x) - 4.2, 2.0) + pow(vMesh.y + 1.6, 2.0)) / 4.5);
+      skin = mix(skin, skin * vec3(1.08, 0.78, 0.76), cheek * uBlush);
+      // Beard shadow below the nose, away from the lips.
+      float beard = smoothstep(-2.4, -3.6, vMesh.y) * (1.0 - smoothstep(5.2, 6.8, abs(vMesh.x))) * (1.0 - smoothstep(0.15, 0.5, vLip));
+      float speck = smoothstep(0.45, 0.75, vnoise(vMesh * 30.0));
+      skin *= 1.0 - uStubble * beard * (0.18 + 0.3 * speck);
+      // Brows: a band of hair along the brow line, fuller toward the nose.
+      // (A beard means a heavier brow too.)
+      float hair = 0.5 + 0.5 * vnoise(vec3(vMesh.x * 14.0, vMesh.y * 3.0, 0.0));
+      float browLo = 0.8 - uStubble * 0.1 - 0.06 * smoothstep(5.0, 1.5, abs(vMesh.x));
+      float browMask = smoothstep(browLo, browLo + 0.12, vBrow) * hair;
+      skin = mix(skin, uBrows, browMask * 0.8);
+      // Lids and lashes.
+      float lid = smoothstep(0.45, 0.8, vEye) * (1.0 - smoothstep(0.93, 1.0, vEye));
+      skin *= 1.0 - lid * (0.25 + uLiner * 0.45);
+      // Lips.
+      skin = mix(skin, uLips * (0.92 + 0.1 * pores), smoothstep(0.25, 0.75, vLip));
+
+      // Light: wrapped diffuse (light bleeds into the shadow like real skin),
+      // a reddish band at the terminator, a cool fill and a soft rim.
+      float nl = dot(N, L);
+      float wrap = clamp((nl + 0.35) / 1.35, 0.0, 1.0);
+      vec3 sss = vec3(0.9, 0.3, 0.22) * smoothstep(0.0, 0.45, wrap) * (1.0 - smoothstep(0.45, 0.95, wrap)) * 0.22;
+      float fill = max(dot(N, normalize(vec3(-0.7, 0.1, 0.6))), 0.0) * 0.22;
+      float oil = 0.12 + 0.18 * smoothstep(0.3, 0.8, vLip);
+      float spec = pow(max(dot(reflect(-L, N), V), 0.0), 22.0) * oil;
+      hColor = skin * (0.1 + wrap * 0.9 + fill) + sss + uRim * (spec + fres * 0.12);
+
+      // Mood and activity still show: a faint flush, the rings and the cymatics.
+      hColor += uStateColor * 0.012 + under * 0.05 + rings * 0.3;
+      hColor += cym * nodal * 0.28 + mix(uRim, uStateColor, 0.5) * uLevel * 0.12 * smoothstep(0.3, 0.8, vLip);
+
+      // Human eyes: white, a colored iris with a dark rim and fibres, pupil.
+      // The mood colors a thin ring inside the iris.
+      vec3 sclera = vec3(0.72, 0.68, 0.64) * (0.75 + wrap * 0.25);
+      float fibres = 0.75 + 0.25 * vnoise(vec3(atan(e.y, e.x) * 6.0, r * 4.0, 0.0));
+      vec3 irisC = uIris * fibres * (0.7 + 0.5 * smoothstep(0.38, 0.2, r));
+      irisC = mix(irisC, irisC * 0.35, smoothstep(0.33, 0.42, r)); // limbal ring
+      irisC += uStateColor * 0.35 * uEyeGlow * smoothstep(0.16, 0.24, r) * smoothstep(0.32, 0.24, r);
+      vec3 eye = mix(sclera, irisC, iris);
+      eye = mix(eye, vec3(0.02), pupil);
+      eye += vec3(catchLight) * 0.8;
+      hColor = mix(hColor, eye, eyeMask);
+      // Skin is lit in linear light; convert for display (the glass skins
+      // were designed in raw values and stay as they are).
+      hColor = pow(max(hColor, 0.0), vec3(1.0 / 2.2));
+    }
+
+    vec3 color = mix(gColor, hColor, uHuman);
+    float alpha = mix(gAlpha, 1.0, uHuman);
+
+    // Cymatic edges: the ripple lines glow and the rest of the border fades away.
+    color += cym * ripple * band * uEdgeMode * (0.5 + uChAmp * 0.5);
+    alpha *= keep;
+    if (alpha < 0.01) discard;
 
     gl_FragColor = vec4(color, alpha);
   }
@@ -227,14 +338,14 @@ export const brainPointVS = /* glsl */ `
   }
 `
 export const brainPointFS = /* glsl */ `
-  uniform float uBaseline;
+  uniform float uBaseline, uVis;
   varying float vFlash;
   varying vec3 vColor;
   varying float vDepth;
   void main() {
     float d = length(gl_PointCoord - 0.5);
     float core = smoothstep(0.5, 0.0, d);
-    float a = core * core * (uBaseline + vFlash * 1.6) * (0.35 + vDepth * 0.65);
+    float a = core * core * (uBaseline + vFlash * 1.6) * (0.35 + vDepth * 0.65) * uVis;
     gl_FragColor = vec4(mix(vColor, vec3(1.0), vFlash * 0.35) * a, a);
   }
 `
@@ -250,11 +361,11 @@ export const brainLineVS = /* glsl */ `
   }
 `
 export const brainLineFS = /* glsl */ `
-  uniform float uBaseline;
+  uniform float uBaseline, uVis;
   varying float vGlow;
   varying vec3 vColor;
   void main() {
-    float a = 0.06 + uBaseline * 0.12 + vGlow * 0.9;
+    float a = (0.06 + uBaseline * 0.12 + vGlow * 0.9) * uVis;
     gl_FragColor = vec4(vColor * a, a);
   }
 `
@@ -283,6 +394,7 @@ export const brainShellVS = /* glsl */ `
 `
 export const brainShellFS = /* glsl */ `
   uniform vec3 uTissue;
+  uniform float uVis;
   uniform vec3 uRegionPos[7];
   uniform vec3 uRegionCol[7];
   uniform float uRegionLvl[7];
@@ -301,7 +413,7 @@ export const brainShellFS = /* glsl */ `
       glow += uRegionCol[i] * uRegionLvl[i] * exp(-d * d / 10.0);
     }
     vec3 color = uTissue * (0.35 + fres * 0.9) * (1.0 - sulci * 0.6) + glow * 0.6;
-    float alpha = clamp(0.06 + fres * 0.3 + length(glow) * 0.18 - sulci * 0.03, 0.0, 0.6);
+    float alpha = clamp(0.06 + fres * 0.3 + length(glow) * 0.18 - sulci * 0.03, 0.0, 0.6) * uVis;
     gl_FragColor = vec4(color, alpha);
   }
 `

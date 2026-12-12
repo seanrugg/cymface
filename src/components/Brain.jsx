@@ -1,12 +1,12 @@
 // Attribute buffers and uniforms are GPU inputs mutated per frame (R3F pattern).
 /* oxlint-disable react/immutability */
-import { useMemo } from 'react'
+import { useMemo, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { buildBrain, buildBrainShell, PulseBank, REGIONS, REGION_IDS } from '../lib/brain.js'
 import { NeuralSim } from '../lib/neural.js'
 import { drive } from '../lib/drive.js'
-import { faceStore } from '../store/useFaceStore.js'
+import { faceStore, SKINS } from '../store/useFaceStore.js'
 import { brainPointVS, brainPointFS, brainLineVS, brainLineFS, brainShellVS, brainShellFS } from '../shaders/FaceShader.js'
 
 const reducedMotion = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -79,17 +79,20 @@ export default function Brain({ facePositions }) {
   const mats = useMemo(() => {
     const common = { transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }
     const baseline = { value: 0.4 }
+    const vis = { value: 1 } // 0 hides the brain; the simulation keeps running either way
     return {
       baseline,
-      points: new THREE.ShaderMaterial({ ...common, uniforms: { uBaseline: baseline, uPixelRatio: { value: gl.getPixelRatio() }, uSize: { value: 3.5 } }, vertexShader: brainPointVS, fragmentShader: brainPointFS }),
-      spikes: new THREE.ShaderMaterial({ ...common, uniforms: { uBaseline: { value: 0.9 }, uPixelRatio: { value: gl.getPixelRatio() }, uSize: { value: 4 } }, vertexShader: brainPointVS, fragmentShader: brainPointFS }),
-      lines: new THREE.ShaderMaterial({ ...common, uniforms: { uBaseline: baseline }, vertexShader: brainLineVS, fragmentShader: brainLineFS }),
+      vis,
+      points: new THREE.ShaderMaterial({ ...common, uniforms: { uBaseline: baseline, uVis: vis, uPixelRatio: { value: gl.getPixelRatio() }, uSize: { value: 3.5 } }, vertexShader: brainPointVS, fragmentShader: brainPointFS }),
+      spikes: new THREE.ShaderMaterial({ ...common, uniforms: { uBaseline: { value: 0.9 }, uVis: vis, uPixelRatio: { value: gl.getPixelRatio() }, uSize: { value: 4 } }, vertexShader: brainPointVS, fragmentShader: brainPointFS }),
+      lines: new THREE.ShaderMaterial({ ...common, uniforms: { uBaseline: baseline, uVis: vis }, vertexShader: brainLineVS, fragmentShader: brainLineFS }),
       shell: new THREE.ShaderMaterial({
         transparent: true,
         depthWrite: false,
         side: THREE.FrontSide,
         uniforms: {
           uTime: { value: 0 },
+          uVis: vis,
           uTissue: { value: new THREE.Color('#c9a7c0') },
           uRegionPos: { value: REGION_IDS.map((r) => new THREE.Vector3(...(built.net.centroid[r] ?? [0, 0, -50]))) },
           uRegionCol: { value: REGION_IDS.map((r) => built.regionColor[r]) },
@@ -101,10 +104,17 @@ export default function Brain({ facePositions }) {
     }
   }, [gl, built])
 
+  const group = useRef()
   useFrame((_, rawDt) => {
     const dt = Math.min(rawDt, 0.05)
     const now = performance.now() / 1000
-    const { state } = faceStore.getState()
+    const { state, showBrain, skin } = faceStore.getState()
+    // Shown only when turned on and the skin is see-through. Fades rather than
+    // popping; once invisible it isn't drawn, but neurons keep firing and still
+    // light the skin and drive the cymatics.
+    const wantBrain = showBrain && (SKINS[skin]?.kind ?? 'glass') !== 'human'
+    mats.vis.value += ((wantBrain ? 1 : 0) - mats.vis.value) * (1 - Math.exp(-5 * dt))
+    if (group.current) group.current.visible = mats.vis.value > 0.01
     const b = built
     const { sim, net } = b
     const lights = drive.brain.lights
@@ -176,7 +186,7 @@ export default function Brain({ facePositions }) {
   })
 
   return (
-    <group>
+    <group ref={group}>
       <mesh geometry={built.shellGeo} material={mats.shell} renderOrder={0.5} />
       <lineSegments geometry={built.lGeo} material={mats.lines} frustumCulled={false} renderOrder={0} />
       <points geometry={built.nGeo} material={mats.points} frustumCulled={false} renderOrder={0} />
