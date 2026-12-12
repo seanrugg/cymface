@@ -47,6 +47,10 @@ export function randomBlend(rand = Math.random) {
 // border into the vibrating nodal lines, so the edge of the face is the pattern.
 export const EDGES = { solid: 'Solid', cymatic: 'Cymatic' }
 
+// Eyes: 'defined' gives a crisp lid edge with a thin lid line and a soft socket
+// shade; 'soft' fades the eye into the face.
+export const EYES = { defined: 'Defined', soft: 'Soft' }
+
 // Color per state while Hermes is working. While speaking (and for a few
 // seconds after), the tone of the current sentence sets color and expression.
 // These are display cues, not claims about emotion science; the tone is also
@@ -84,6 +88,7 @@ export function createFaceStore(initial = {}) {
     cymaticStyle: 0, // see STYLES
     showBrain: true, // draw the brain (it keeps firing and lighting the skin either way)
     edges: 'solid', // see EDGES
+    eyes: 'defined', // see EYES
     tts: true, // speak replies
     engine: 'kokoro', // 'kokoro' (natural, on-device) | 'system' (macOS voices)
     kokoroVoice: 'af_heart',

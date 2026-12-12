@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import Scene from './components/Scene'
-import { faceStore, useFaceStore, SKINS, EDGES, STYLES, TONE_STYLE } from './store/useFaceStore.js'
+import { faceStore, useFaceStore, SKINS, EDGES, EYES, STYLES, TONE_STYLE } from './store/useFaceStore.js'
 import { createConversation, catchUpPrompt } from './lib/conversation.js'
 import { Speaker, localVoices } from './lib/speech.js'
 import { SpeechModels } from './lib/speechModels.js'
@@ -20,7 +20,7 @@ const SAFARI = typeof navigator !== 'undefined' && /^((?!chrome|chromium|crios|e
 const speechDevice = (setting) => (setting === 'auto' && SAFARI ? 'cpu' : setting)
 
 // ---- Settings that persist between sessions (per browser). ----
-const SAVED = ['showCaptions', 'skin', 'cymaticStyle', 'showBrain', 'edges', 'tts', 'engine', 'kokoroVoice', 'speed', 'systemVoice', 'voiceDevice']
+const SAVED = ['showCaptions', 'skin', 'cymaticStyle', 'showBrain', 'edges', 'eyes', 'tts', 'engine', 'kokoroVoice', 'speed', 'systemVoice', 'voiceDevice']
 try {
   const saved = JSON.parse(localStorage.getItem('cymface.settings') || '{}')
   faceStore.getState().set(Object.fromEntries(Object.entries(saved).filter(([k]) => SAVED.includes(k))))
@@ -636,6 +636,16 @@ export default function App() {
             Face edges
             <select value={s.edges} onChange={(e) => s.set({ edges: e.target.value })}>
               {Object.entries(EDGES).map(([id, label]) => (
+                <option key={id} value={id}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Eyes
+            <select value={s.eyes} onChange={(e) => s.set({ eyes: e.target.value })}>
+              {Object.entries(EYES).map(([id, label]) => (
                 <option key={id} value={id}>
                   {label}
                 </option>
