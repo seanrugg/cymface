@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import Scene from './components/Scene'
-import { faceStore, useFaceStore, SKINS, TONE_STYLE } from './store/useFaceStore.js'
+import { faceStore, useFaceStore, SKINS, EDGES, TONE_STYLE } from './store/useFaceStore.js'
 import { createConversation } from './lib/conversation.js'
 import { Speaker, localVoices } from './lib/speech.js'
 import { SpeechModels } from './lib/speechModels.js'
@@ -14,7 +14,7 @@ import { regionForTool, REGION_IDS } from './lib/brain.js'
 import BrainHud from './components/BrainHud.jsx'
 
 // ---- Settings that persist between sessions (per browser). ----
-const SAVED = ['skin', 'cymaticStyle', 'tts', 'engine', 'kokoroVoice', 'speed', 'systemVoice', 'voiceDevice']
+const SAVED = ['skin', 'cymaticStyle', 'showBrain', 'edges', 'tts', 'engine', 'kokoroVoice', 'speed', 'systemVoice', 'voiceDevice']
 try {
   const saved = JSON.parse(localStorage.getItem('cymface.settings') || '{}')
   faceStore.getState().set(Object.fromEntries(Object.entries(saved).filter(([k]) => SAVED.includes(k))))
@@ -520,6 +520,31 @@ export default function App() {
               <option value={2}>Mixed</option>
             </select>
           </label>
+          <label>
+            Face edges
+            <select value={s.edges} onChange={(e) => s.set({ edges: e.target.value })}>
+              {Object.entries(EDGES).map(([id, label]) => (
+                <option key={id} value={id}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={s.showBrain && SKINS[s.skin]?.kind !== 'human'}
+              disabled={SKINS[s.skin]?.kind === 'human'}
+              aria-describedby="brain-note"
+              onChange={(e) => s.set({ showBrain: e.target.checked })}
+            />
+            Show brain
+          </label>
+          <p id="brain-note" className="hint">
+            {SKINS[s.skin]?.kind === 'human'
+              ? 'Hidden behind this skin. Neurons still fire and drive the cymatics.'
+              : 'Neurons fire and drive the cymatics whether or not the brain is shown.'}
+          </p>
         </fieldset>
       </aside>
     </div>

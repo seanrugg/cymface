@@ -145,10 +145,50 @@ const BROW_L = [70, 63, 105, 66, 107]
 const BROW_R = [300, 293, 334, 296, 336]
 
 
+/**
+ * Vertices on the face's outer border: edges used by only one triangle,
+ * leaving out the mouth opening (inner lips), which is not part of the outline.
+ */
+export function outlineVertices(indices) {
+  const count = new Map()
+  for (let i = 0; i < indices.length; i += 3) {
+    for (const [a, b] of [[indices[i], indices[i + 1]], [indices[i + 1], indices[i + 2]], [indices[i + 2], indices[i]]]) {
+      const k = a < b ? `${a},${b}` : `${b},${a}`
+      count.set(k, (count.get(k) ?? 0) + 1)
+    }
+  }
+  const lip = new Set([...INNER_LIP_UPPER, ...INNER_LIP_LOWER])
+  const out = new Set()
+  for (const [k, n] of count) {
+    if (n !== 1) continue
+    const [a, b] = k.split(',').map(Number)
+    if (lip.has(a) && lip.has(b)) continue
+    out.add(a)
+    out.add(b)
+  }
+  return out
+}
+
+/** Distance (cm) from each vertex to the nearest outline vertex: 0 on the border. */
+export function edgeDistance(positions, vertexCount, outline) {
+  const ids = [...outline]
+  const d = new Float32Array(vertexCount)
+  for (let i = 0; i < vertexCount; i++) {
+    let best = Infinity
+    for (const j of ids) {
+      const dx = positions[i * 3] - positions[j * 3], dy = positions[i * 3 + 1] - positions[j * 3 + 1], dz = positions[i * 3 + 2] - positions[j * 3 + 2]
+      best = Math.min(best, dx * dx + dy * dy + dz * dz)
+    }
+    d[i] = Math.sqrt(best)
+  }
+  return d
+}
+
 /** Everything the renderer needs, as plain typed arrays (no three.js dependency). */
 export function buildFace(objText) {
   const { positions, uvs, indices, vertexCount } = parseFaceOBJ(objText)
   const rig = rigWeights(positions, vertexCount)
   const { face, mouth } = splitMouth(indices)
-  return { positions, uvs, indices: face, mouthIndices: mouth, ...rig, vertexCount }
+  const edge = edgeDistance(positions, vertexCount, outlineVertices(face))
+  return { positions, uvs, indices: face, mouthIndices: mouth, ...rig, edge, vertexCount }
 }

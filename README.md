@@ -22,6 +22,14 @@ thinks, speaks and listens in step with a local Hermes Agent:
   shape while speaking, shimmers while thinking, and follows the mic while
   listening. Fluid morphs smoothly; Crystalline snaps to whole modes; Mixed
   adds a ripple from the mouth.
+- **Skins:** three translucent "glass" skins (Hermes, Claude, GPT) that show
+  the brain, and two opaque human skins (male and female) with brows, lips and
+  human eyes. The cymatics play on every skin; behind a human skin the brain
+  is hidden but keeps firing.
+- **Show brain:** hide the brain on a glass skin. Neurons still fire, light the
+  skin and drive the cymatics.
+- **Face edges:** Solid keeps the face's outline; Cymatic dissolves the border
+  into moving nodal lines and ripples, so the edge of the face is the pattern.
 - **Mouth:** shaped per letter of each spoken word (open, spread, rounded).
 - **Eyes:** iris and pupil with saccades; look up and away while thinking,
   hold your gaze while speaking or listening. Natural and double blinks.
