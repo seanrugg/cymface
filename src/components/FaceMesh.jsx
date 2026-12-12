@@ -7,7 +7,7 @@ import objText from '../assets/mesh/canonical_face_model.obj?raw'
 import { buildFace } from '../lib/faceMesh.js'
 import { visemeAt } from '../lib/visemes.js'
 import { drive } from '../lib/drive.js'
-import { faceStore, SKINS, STATE_COLORS, TONE_STYLE, STATE_EXPRESSION } from '../store/useFaceStore.js'
+import { faceStore, SKINS, STATE_COLORS, TONE_STYLE, STATE_EXPRESSION, STYLES, MIXED, randomBlend } from '../store/useFaceStore.js'
 import { createFaceUniforms, vertexShader, fragmentShader, cavityVS, cavityFS } from '../shaders/FaceShader.js'
 import Brain from './Brain.jsx'
 
@@ -72,6 +72,7 @@ export default function FaceMesh() {
   }, [face, geometry, uniforms])
   const anim = useRef({
     jaw: 0, wide: 0, round: 0, smile: 0, brow: 0, concern: 0, tilt: 0, amp: 0, chN: 2, chM: 3, chAmp: 0.2,
+    styleW: [1, 0, 0, 0], mixTarget: [1, 0, 0, 0], mixUntil: 0, ripple: 0, rippleTarget: 0,
     blink: 0, nextBlink: 2, blinkStart: -1, doubleBlink: false,
     gaze: new THREE.Vector2(), gazeTarget: new THREE.Vector2(), nextSaccade: 0,
   })
@@ -174,7 +175,25 @@ export default function FaceMesh() {
       amp = 0.1
       glow = 0.2
     }
-    if (cymaticStyle === 1) {
+    // Style weights. A fixed style eases in; Mixed picks a new random blend
+    // every 7–14 s and drifts toward it.
+    if (cymaticStyle === MIXED) {
+      if (t >= a.mixUntil) {
+        const next = randomBlend()
+        a.mixTarget = next.weights
+        a.rippleTarget = next.ripple
+        a.mixUntil = t + 7 + Math.random() * 7
+      }
+    } else {
+      a.mixTarget = (STYLES.find((st) => st.id === cymaticStyle) ?? STYLES[0]).weights
+      a.rippleTarget = 0
+      a.mixUntil = 0
+    }
+    const rate = cymaticStyle === MIXED ? 0.7 : 4
+    for (let i = 0; i < 4; i++) a.styleW[i] = damp(a.styleW[i], a.mixTarget[i], rate, dt)
+    a.ripple = damp(a.ripple, a.rippleTarget, rate, dt)
+    const crystal = a.styleW[1] > 0.5
+    if (crystal) {
       n = Math.round(n) // crystalline: snap to whole modes, crisp classic figures
       m = Math.round(m)
     }
@@ -185,8 +204,8 @@ export default function FaceMesh() {
       amp = 0
       glow = 0.18
     }
-    a.chN = damp(a.chN, n, cymaticStyle === 1 ? 14 : 5, dt)
-    a.chM = damp(a.chM, m, cymaticStyle === 1 ? 14 : 5, dt)
+    a.chN = damp(a.chN, n, crystal ? 14 : 5, dt)
+    a.chM = damp(a.chM, m, crystal ? 14 : 5, dt)
     a.amp = damp(a.amp, Math.min(1, amp), 6, dt)
     a.chAmp = damp(a.chAmp, Math.min(2, glow), 10, dt)
 
@@ -222,7 +241,8 @@ export default function FaceMesh() {
         u.uPulseStr.value[i] = p.strength
       })
     }
-    u.uStyle.value = cymaticStyle
+    u.uStyleW.value.set(a.styleW[0], a.styleW[1], a.styleW[2], a.styleW[3])
+    u.uRipple.value = a.ripple
     const mix = 1 - Math.exp(-4 * dt)
     u.uBase.value.lerp(tmpColor.set(sk.base), mix)
     u.uRim.value.lerp(tmpColor.set(sk.rim), mix)

@@ -18,7 +18,10 @@ export function createFaceUniforms() {
     uBrow: { value: 0 }, // brow raise 0..1
     uConcern: { value: 0 }, // −1 furrow .. 1 worried (inner brows up)
     uAmp: { value: 0 }, // skin displacement 0..1
-    uStyle: { value: 0 }, // 0 fluid, 1 crystalline, 2 mixed
+    // Cymatic style as weights: x fluid, y crystalline, z sand, w plasma.
+    // One style is (1,0,0,0) etc.; Mixed drifts between them.
+    uStyleW: { value: new THREE.Vector4(1, 0, 0, 0) },
+    uRipple: { value: 0 }, // ripple from the mouth (part of Mixed)
     uChN: { value: 2 }, // Chladni mode numbers
     uChM: { value: 3 },
     uChAmp: { value: 0.2 }, // nodal-line glow
@@ -101,7 +104,7 @@ export const vertexShader = /* glsl */ `
   attribute float aLip;
   attribute float aEdge;
   attribute vec2 aEyeLocal;
-  uniform float uTime, uAmp, uStyle, uChN, uChM, uEdgeMode;
+  uniform float uTime, uAmp, uRipple, uChN, uChM, uEdgeMode;
   varying float vLip;
   varying float vBrow;
   varying float vEdge;
@@ -127,7 +130,7 @@ export const vertexShader = /* glsl */ `
 
     // The skin vibrates: antinodes of the Chladni pattern push out, nodes stay put.
     float f = chladni(p, uChN, uChM);
-    if (uStyle > 1.5) f += 0.6 * sin(length(p.xy - vec2(0.0, -4.3)) * 1.4 - uTime * 5.0); // mixed: + ripple from the mouth
+    f += uRipple * 0.6 * sin(length(p.xy - vec2(0.0, -4.3)) * 1.4 - uTime * 5.0); // ripple from the mouth
     // With cymatic edges the border vibrates harder and its outline ripples.
     float band = (1.0 - smoothstep(0.0, 2.6, aEdge)) * uEdgeMode;
     p += n * f * uAmp * 0.12 * (1.0 - aEye) * (1.0 - aLip) * (1.0 + band * 2.5);
@@ -144,7 +147,8 @@ export const vertexShader = /* glsl */ `
 
 export const fragmentShader = /* glsl */ `
   ${chladniChunk}
-  uniform float uTime, uBlink, uEyeGlow, uChN, uChM, uChAmp, uStyle, uLevel;
+  uniform float uTime, uBlink, uEyeGlow, uChN, uChM, uChAmp, uRipple, uLevel;
+  uniform vec4 uStyleW;
   uniform float uHuman, uBlush, uStubble, uLiner, uEdgeMode;
   uniform vec2 uGaze;
   uniform vec3 uBase, uRim, uStateColor, uLips, uBrows, uIris;
@@ -176,11 +180,42 @@ export const fragmentShader = /* glsl */ `
   void main() {
     // Cymatics: the Chladni pattern, shared by every skin.
     float f = chladni(vMesh, uChN, uChM);
-    if (uStyle > 1.5) f += 0.6 * sin(length(vMesh.xy - vec2(0.0, -4.3)) * 1.4 - uTime * 5.0);
-    float width = uStyle > 0.5 && uStyle < 1.5 ? 0.09 : 0.16; // crystalline: finer lines
-    float nodalLine = smoothstep(width, 0.0, abs(f));
-    float nodal = nodalLine * uChAmp;
+    f += uRipple * 0.6 * sin(length(vMesh.xy - vec2(0.0, -4.3)) * 1.4 - uTime * 5.0);
     vec3 cym = mix(uStateColor, vec3(1.0), 0.3);
+
+    // Fluid and crystalline: glowing nodal lines (crystalline finer).
+    float glowLine = uStyleW.x * smoothstep(0.16, 0.0, abs(f)) + uStyleW.y * smoothstep(0.09, 0.0, abs(f));
+
+    // Sand: grains settle on the nodal lines, as on a real Chladni plate; on the
+    // vibrating parts a few loose grains hop from place to place.
+    float sandG = 0.0;
+    if (uStyleW.z > 0.001) {
+      vec3 gp = vMesh * 5.5;
+      vec3 cell = floor(gp);
+      vec2 jitter = vec2(hash(cell + 3.1), hash(cell + 7.7)) * 0.3 - 0.15; // grains aren't on a grid
+      float round_ = smoothstep(0.4, 0.22, length(fract(gp.xy) - 0.5 - jitter));
+      float settled = step(1.0 - smoothstep(0.65, 0.0, abs(f)) * 0.95, hash(cell));
+      float hopping = step(0.985, hash(cell + floor(uTime * 6.0) * 0.37)) * smoothstep(0.3, 0.9, abs(f));
+      sandG = uStyleW.z * round_ * max(settled, hopping) * min(1.0, 0.55 + uChAmp);
+    }
+    vec3 sandColor = mix(vec3(0.97, 0.88, 0.68), cym, 0.2);
+
+    // Plasma: filaments that flow (the pattern is warped over time), with a soft
+    // halo and a slow, gentle flicker that differs from place to place.
+    float plasma = 0.0, plasmaCore = 0.0;
+    if (uStyleW.w > 0.001) {
+      vec3 q = vMesh + 0.6 * vec3(sin(vMesh.y * 1.3 + uTime * 1.7), cos(vMesh.x * 1.1 - uTime * 1.3), 0.0);
+      float fp = chladni(q, uChN, uChM);
+      float flicker = 0.88 + 0.12 * sin(uTime * 9.0 + hash(floor(vMesh * 1.5)) * 6.283);
+      plasmaCore = exp(-abs(fp) * 26.0);
+      plasma = uStyleW.w * (plasmaCore * 1.4 + exp(-abs(fp) * 5.0) * 0.35) * flicker;
+      plasmaCore *= uStyleW.w;
+    }
+    vec3 plasmaColor = mix(uStateColor, vec3(0.8, 0.5, 1.0), 0.3) * 1.3;
+
+    // The pattern as a mask (edges and alpha use it): lines, filaments, grains.
+    float nodalLine = clamp(glowLine + plasmaCore + sandG, 0.0, 1.0);
+    float nodal = nodalLine * uChAmp;
 
     // Cymatic edges: near the border the face is only the pattern: nodal lines
     // plus ripples running along the outline, like sand at the rim of a plate.
@@ -239,7 +274,8 @@ export const fragmentShader = /* glsl */ `
       float grid = smoothstep(0.03, 0.0, min(a, b));
       gColor += uStateColor * grid * 0.1;
       gColor += under * 0.55 + rings * 0.9;
-      gColor += cym * (nodal * 1.1 + abs(f) * 0.04 * uChAmp);
+      gColor += cym * (glowLine * uChAmp * 1.1 + abs(f) * 0.04 * uChAmp) + plasmaColor * plasma * uChAmp * 1.2;
+      gColor = mix(gColor, sandColor * (0.65 + 0.35 * diff), sandG);
       // Solid at the silhouette (unless the edges are cymatic) and the lips.
       gAlpha = clamp(0.36 + fres * 0.55 * (1.0 - uEdgeMode * band) + grid * 0.2 + nodal * 0.3 + spec * 0.3 + length(rings) * 0.4, 0.0, 1.0);
       vec3 lipColor = mix(uBase * 1.6, uRim, 0.25) + mix(uRim, uStateColor, 0.5) * (0.25 + uLevel * 0.9) * fres;
@@ -289,7 +325,9 @@ export const fragmentShader = /* glsl */ `
 
       // Mood and activity still show: a faint flush, the rings and the cymatics.
       hColor += uStateColor * 0.012 + under * 0.05 + rings * 0.3;
-      hColor += cym * nodal * 0.28 + mix(uRim, uStateColor, 0.5) * uLevel * 0.12 * smoothstep(0.3, 0.8, vLip);
+      hColor += cym * glowLine * uChAmp * 0.28 + plasmaColor * plasma * uChAmp * 0.3;
+      hColor = mix(hColor, sandColor * sandColor * (0.25 + wrap * 0.75), sandG * 0.85); // linear-light sand
+      hColor += mix(uRim, uStateColor, 0.5) * uLevel * 0.12 * smoothstep(0.3, 0.8, vLip);
 
       // Human eyes: white, a colored iris with a dark rim and fibres, pupil.
       // The mood colors a thin ring inside the iris.

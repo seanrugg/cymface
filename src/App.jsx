@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import Scene from './components/Scene'
-import { faceStore, useFaceStore, SKINS, EDGES, TONE_STYLE } from './store/useFaceStore.js'
+import { faceStore, useFaceStore, SKINS, EDGES, STYLES, TONE_STYLE } from './store/useFaceStore.js'
 import { createConversation, catchUpPrompt } from './lib/conversation.js'
 import { Speaker, localVoices } from './lib/speech.js'
 import { SpeechModels } from './lib/speechModels.js'
@@ -555,9 +555,11 @@ export default function App() {
           <label>
             Cymatic style
             <select value={s.cymaticStyle} onChange={(e) => s.set({ cymaticStyle: Number(e.target.value) })}>
-              <option value={0}>Fluid</option>
-              <option value={1}>Crystalline</option>
-              <option value={2}>Mixed</option>
+              {STYLES.map((st) => (
+                <option key={st.id} value={st.id}>
+                  {st.label}
+                </option>
+              ))}
             </select>
           </label>
           <label>
