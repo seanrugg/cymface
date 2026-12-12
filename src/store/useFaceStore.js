@@ -21,6 +21,28 @@ export const SKINS = {
   },
 }
 
+// Cymatic styles, in menu order. Values are stored, so existing ones keep
+// their numbers: 0 fluid, 1 crystalline, 2 mixed, 3 sand, 4 plasma.
+export const STYLES = [
+  { id: 0, label: 'Fluid', weights: [1, 0, 0, 0] },
+  { id: 1, label: 'Crystalline', weights: [0, 1, 0, 0] },
+  { id: 3, label: 'Sand', weights: [0, 0, 1, 0] },
+  { id: 4, label: 'Plasma', weights: [0, 0, 0, 1] },
+  { id: 2, label: 'Mixed', weights: null }, // drifts at random between all of them
+]
+export const MIXED = 2
+
+/**
+ * A new random blend for Mixed: usually one or two styles lead, so each phase
+ * reads as a look rather than a mush. `rand` returns [0, 1).
+ */
+export function randomBlend(rand = Math.random) {
+  const w = [0, 0, 0, 0].map(() => rand() ** 3 * 0.45) // the others: mostly faint
+  w[Math.floor(rand() * 4)] = 1 // the lead: always above 40%
+  const sum = w.reduce((a, b) => a + b, 0)
+  return { weights: w.map((x) => x / sum), ripple: rand() < 0.4 ? 0.5 + rand() * 0.5 : 0 }
+}
+
 // Face outline: 'solid' keeps the mask's hard border; 'cymatic' dissolves the
 // border into the vibrating nodal lines, so the edge of the face is the pattern.
 export const EDGES = { solid: 'Solid', cymatic: 'Cymatic' }
@@ -58,7 +80,7 @@ export function createFaceStore(initial = {}) {
     transcript: [], // [{ role: 'user' | 'assistant', text }]
     error: '',
     skin: 'hermes',
-    cymaticStyle: 0, // 0 fluid, 1 crystalline, 2 mixed
+    cymaticStyle: 0, // see STYLES
     showBrain: true, // draw the brain (it keeps firing and lighting the skin either way)
     edges: 'solid', // see EDGES
     tts: true, // speak replies

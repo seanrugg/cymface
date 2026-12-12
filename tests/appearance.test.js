@@ -39,3 +39,29 @@ describe('appearance settings', () => {
     expect(Object.keys(EDGES)).toContain(store.getState().edges)
   })
 })
+
+describe('cymatic styles', () => {
+  it('lists Fluid, Crystalline, Sand, Plasma and Mixed, keeping the saved numbers', async () => {
+    const { STYLES, MIXED } = await import('../src/store/useFaceStore.js')
+    expect(STYLES.map((s) => s.label)).toEqual(['Fluid', 'Crystalline', 'Sand', 'Plasma', 'Mixed'])
+    expect(STYLES.find((s) => s.label === 'Fluid').id).toBe(0)
+    expect(STYLES.find((s) => s.label === 'Crystalline').id).toBe(1)
+    expect(MIXED).toBe(2)
+    expect(new Set(STYLES.map((s) => s.id)).size).toBe(5)
+  })
+  it('Mixed blends sum to 1, vary, and reach every style', async () => {
+    const { randomBlend } = await import('../src/store/useFaceStore.js')
+    const leaders = new Set()
+    let seed = 7
+    const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647)
+    for (let i = 0; i < 200; i++) {
+      const { weights, ripple } = randomBlend(rand)
+      expect(weights).toHaveLength(4)
+      expect(weights.reduce((a, b) => a + b, 0)).toBeCloseTo(1, 6)
+      expect(Math.max(...weights)).toBeGreaterThan(0.4) // one style leads
+      expect(ripple).toBeGreaterThanOrEqual(0)
+      leaders.add(weights.indexOf(Math.max(...weights)))
+    }
+    expect(leaders.size).toBe(4)
+  })
+})

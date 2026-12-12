@@ -20,8 +20,10 @@ thinks, speaks and listens in step with a local Hermes Agent:
 - **Cymatic skin:** Chladni figures (the patterns sand makes on a vibrating
   plate) glow on the skin and displace it. The pattern changes with each mouth
   shape while speaking, shimmers while thinking, and follows the mic while
-  listening. Fluid morphs smoothly; Crystalline snaps to whole modes; Mixed
-  adds a ripple from the mouth.
+  listening. Styles: Fluid morphs smoothly; Crystalline snaps to whole modes;
+  Sand piles grains on the nodal lines while loose grains hop; Plasma draws
+  flowing, softly flickering filaments; Mixed drifts at random between all of
+  them, with a ripple from the mouth now and then.
 - **Skins:** three translucent "glass" skins (Hermes, Claude, GPT) that show
   the brain, and two opaque human skins (male and female) with brows, lips and
   human eyes. The cymatics play on every skin; behind a human skin the brain
