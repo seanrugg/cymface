@@ -12,6 +12,7 @@ import { checkHealth } from './lib/hermes.js'
 import { drive, stimulate } from './lib/drive.js'
 import { regionForTool, REGION_IDS } from './lib/brain.js'
 import BrainHud from './components/BrainHud.jsx'
+import { Section, Info } from './components/Ui.jsx'
 
 // Safari reloads a tab that uses a lot of memory, and its WebGPU keeps extra
 // copies of model weights, so "Automatic" runs the speech models on the CPU there.
@@ -19,7 +20,7 @@ const SAFARI = typeof navigator !== 'undefined' && /^((?!chrome|chromium|crios|e
 const speechDevice = (setting) => (setting === 'auto' && SAFARI ? 'cpu' : setting)
 
 // ---- Settings that persist between sessions (per browser). ----
-const SAVED = ['skin', 'cymaticStyle', 'showBrain', 'edges', 'tts', 'engine', 'kokoroVoice', 'speed', 'systemVoice', 'voiceDevice']
+const SAVED = ['showCaptions', 'skin', 'cymaticStyle', 'showBrain', 'edges', 'tts', 'engine', 'kokoroVoice', 'speed', 'systemVoice', 'voiceDevice']
 try {
   const saved = JSON.parse(localStorage.getItem('cymface.settings') || '{}')
   faceStore.getState().set(Object.fromEntries(Object.entries(saved).filter(([k]) => SAVED.includes(k))))
@@ -240,6 +241,16 @@ function useSystemVoices() {
   return voices
 }
 
+/** One line for all speech models when they agree, else the ones that need attention. */
+function speechSummary(models) {
+  const list = [models.tts, models.stt, models.spk]
+  if (list.every((m) => m.state === 'ready')) {
+    const devices = new Set(list.map((m) => (m.device === 'webgpu' ? 'GPU' : 'CPU')))
+    return `Speech models ready (${[...devices].join(' + ')})`
+  }
+  return null
+}
+
 function modelLine(name, m) {
   if (!m || m.state === 'idle') return `${name}: starting`
   if (m.state === 'loading') return `${name}: loading${m.pct != null ? ` ${m.pct}%` : ''}`
@@ -254,6 +265,23 @@ export default function App() {
   const inputRef = useRef(null)
   const systemVoices = useSystemVoices()
   const [newPerson, setNewPerson] = useState('')
+  // Keep the chat at the newest message, unless the reader has scrolled up.
+  const chatRef = useRef(null)
+  const stick = useRef(true)
+  useEffect(() => {
+    const el = chatRef.current
+    if (el && stick.current) el.scrollTop = el.scrollHeight
+  }, [s.transcript.length, s.streamingText])
+  // ...and when the chat area changes size (a section opened or closed).
+  useEffect(() => {
+    const el = chatRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => {
+      if (stick.current) el.scrollTop = el.scrollHeight
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
   const busy = s.state === 'thinking' || s.state === 'speaking'
 
   useEffect(() => models.init({ ttsDevice: speechDevice(faceStore.getState().voiceDevice) }), [])
@@ -293,8 +321,9 @@ export default function App() {
     setDraft('')
   }
 
-  const lastAssistant = [...s.transcript].reverse().find((m) => m.role === 'assistant')
-  const captionText = s.caption || (s.state === 'idle' || s.state === 'listening' ? lastAssistant?.text ?? '' : '')
+  // Captions show only the sentence being spoken; the full reply is in the chat.
+  const captionText = s.showCaptions ? s.caption : ''
+  const speechOk = speechSummary(s.models)
   const kokoroReady = s.models.tts.state === 'ready'
 
   return (
@@ -362,7 +391,16 @@ export default function App() {
             </button>
           </div>
         )}
-        <ol className="transcript" aria-label="Transcript">
+        <ol
+          className="transcript"
+          aria-label="Conversation history"
+          ref={chatRef}
+          tabIndex={0}
+          onScroll={(e) => {
+            const el = e.currentTarget
+            stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+          }}
+        >
           {s.transcript.map((m, i) => (
             <li key={i} className={m.role}>
               <span className="who">{m.role === 'user' ? m.speaker ?? 'You' : 'Hermes'}</span>
@@ -416,10 +454,13 @@ export default function App() {
           </div>
         </form>
 
-        <fieldset className="settings">
-          <legend>People</legend>
-          <p className="hint">
-            Enroll each person by voice so Hermes knows who is talking. Voice profiles stay in this browser on this Mac; only the name is sent to Hermes.
+        <div className="sections">
+        <Section id="people" title="People" summary={s.people.length ? s.people.map((p) => p.name).join(', ') : 'none enrolled'}>
+          <p className="section-help">
+            <Info label="About People">
+              Enroll each person by voice so Hermes knows who is talking. Voice profiles stay in this browser on this Mac; only the name is
+              sent to Hermes.
+            </Info>
           </p>
           <ul className="people">
             {s.people.map((p) => (
@@ -470,13 +511,20 @@ export default function App() {
               Last voice: {s.heard.name ?? 'not recognized'} (match {Math.round(s.heard.score * 100)}%)
             </p>
           )}
-        </fieldset>
+        </Section>
 
-        <fieldset className="settings">
-          <legend>Voice</legend>
+        <Section
+          id="voice"
+          title="Voice"
+          summary={`${s.tts ? (s.engine === 'kokoro' ? KOKORO_VOICES.find((v) => v.id === s.kokoroVoice)?.label ?? 'Kokoro' : 'System voice') : 'Muted'}${speechOk ? '' : ' · models not ready'}`}
+        >
           <label className="check">
             <input type="checkbox" checked={s.tts} onChange={(e) => s.set({ tts: e.target.checked })} />
             Speak replies
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={s.showCaptions} onChange={(e) => s.set({ showCaptions: e.target.checked })} />
+            Captions on the face
           </label>
           <label>
             Engine
@@ -502,7 +550,13 @@ export default function App() {
                 <input type="range" min="0.8" max="1.3" step="0.05" value={s.speed} onChange={(e) => s.set({ speed: Number(e.target.value) })} />
               </label>
               <label>
-                Speech models run on
+                <span>
+                  Speech models run on{' '}
+                  <Info label="About where speech models run">
+                    The CPU uses smaller models and steadier memory; Safari reloads tabs that use a lot of memory, so Automatic picks the CPU
+                    there. The GPU is faster but uses more memory.
+                  </Info>
+                </span>
                 <select
                   value={s.voiceDevice}
                   onChange={(e) => {
@@ -512,11 +566,11 @@ export default function App() {
                   }}
                 >
                   <option value="auto">{SAFARI ? 'Automatic (CPU in Safari)' : 'Automatic (GPU when available)'}</option>
-                  <option value="gpu">GPU (faster, more memory)</option>
-                  <option value="cpu">CPU (steadier memory)</option>
+                  <option value="gpu">GPU</option>
+                  <option value="cpu">CPU</option>
                 </select>
               </label>
-              {!kokoroReady && <p className="hint">Until Kokoro is ready, replies use the system voice.</p>}
+              {!kokoroReady && <p className="hint">Using the system voice until Kokoro is ready.</p>}
             </>
           ) : (
             <label>
@@ -531,17 +585,33 @@ export default function App() {
               </select>
             </label>
           )}
-          <p className="hint">
-            {modelLine('Voice (Kokoro)', s.models.tts)}
-            <br />
-            {modelLine('Speech recognition (Whisper)', s.models.stt)}
-            <br />
-            {modelLine('Voice recognition (WeSpeaker)', s.models.spk)}
-          </p>
-        </fieldset>
+          {speechOk ? (
+            <p className="hint">
+              {speechOk}{' '}
+              <Info label="Speech model details">
+                {modelLine('Voice (Kokoro)', s.models.tts)}
+                <br />
+                {modelLine('Speech recognition (Whisper)', s.models.stt)}
+                <br />
+                {modelLine('Voice recognition (WeSpeaker)', s.models.spk)}
+              </Info>
+            </p>
+          ) : (
+            <p className="hint">
+              {modelLine('Voice (Kokoro)', s.models.tts)}
+              <br />
+              {modelLine('Speech recognition (Whisper)', s.models.stt)}
+              <br />
+              {modelLine('Voice recognition (WeSpeaker)', s.models.spk)}
+            </p>
+          )}
+        </Section>
 
-        <fieldset className="settings">
-          <legend>Appearance</legend>
+        <Section
+          id="appearance"
+          title="Appearance"
+          summary={`${(SKINS[s.skin]?.label ?? '').replace(/ \(.*\)$/, '')} · ${STYLES.find((st) => st.id === s.cymaticStyle)?.label ?? ''}`}
+        >
           <label>
             Skin
             <select value={s.skin} onChange={(e) => s.set({ skin: e.target.value })}>
@@ -572,22 +642,24 @@ export default function App() {
               ))}
             </select>
           </label>
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={s.showBrain && SKINS[s.skin]?.kind !== 'human'}
-              disabled={SKINS[s.skin]?.kind === 'human'}
-              aria-describedby="brain-note"
-              onChange={(e) => s.set({ showBrain: e.target.checked })}
-            />
-            Show brain
-          </label>
-          <p id="brain-note" className="hint">
-            {SKINS[s.skin]?.kind === 'human'
-              ? 'Hidden behind this skin. Neurons still fire and drive the cymatics.'
-              : 'Neurons fire and drive the cymatics whether or not the brain is shown.'}
-          </p>
-        </fieldset>
+          <span className="check-row">
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={s.showBrain && SKINS[s.skin]?.kind !== 'human'}
+                disabled={SKINS[s.skin]?.kind === 'human'}
+                onChange={(e) => s.set({ showBrain: e.target.checked })}
+              />
+              Show brain
+            </label>
+            <Info label="About Show brain">
+              {SKINS[s.skin]?.kind === 'human'
+                ? 'Hidden behind this skin. Neurons still fire and drive the cymatics.'
+                : 'Neurons fire and drive the cymatics whether or not the brain is shown.'}
+            </Info>
+          </span>
+        </Section>
+        </div>
       </aside>
     </div>
   )
