@@ -1,0 +1,6 @@
+cymface
+Copyright 2026 the cymface authors
+
+This product includes the canonical face model from MediaPipe
+(https://github.com/google-ai-edge/mediapipe), Apache License 2.0.
+See src/assets/mesh/LICENSE-MEDIAPIPE.
