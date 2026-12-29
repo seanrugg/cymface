@@ -3,22 +3,11 @@ import { useStore } from 'zustand'
 
 export const STATES = ['idle', 'listening', 'thinking', 'speaking']
 
-// kind 'glass': translucent, the brain shows through.
-// kind 'human': opaque skin with features (brows, lips, human eyes); the
-// cymatics still play on the skin, but the brain is hidden behind it.
-// morph: -1 softer jaw and fuller lips .. +1 wider jaw and heavier brow.
+// Translucent skins: the brain shows through.
 export const SKINS = {
-  hermes: { label: 'Hermes (obsidian / gold)', kind: 'glass', base: '#14110c', accent: '#d4a843', rim: '#f2d27a' },
-  claude: { label: 'Claude (frosted glass)', kind: 'glass', base: '#c9ccd3', accent: '#d97757', rim: '#ffffff' },
-  gpt: { label: 'GPT (liquid chrome)', kind: 'glass', base: '#5d6670', accent: '#19c37d', rim: '#e8f1f8' },
-  humanM: {
-    label: 'Human (male)', kind: 'human', morph: 1,
-    base: '#b98a6e', rim: '#ffe2cc', lips: '#9c5d55', brows: '#3a2a20', iris: '#5a4030', blush: 0.12, stubble: 0.4, liner: 0.2,
-  },
-  humanF: {
-    label: 'Human (female)', kind: 'human', morph: -1,
-    base: '#d9a98d', rim: '#fff0e4', lips: '#b5555e', brows: '#4a3426', iris: '#3d6a78', blush: 0.4, stubble: 0, liner: 0.7,
-  },
+  hermes: { label: 'Hermes (obsidian / gold)', base: '#14110c', accent: '#d4a843', rim: '#f2d27a' },
+  claude: { label: 'Claude (frosted glass)', base: '#c9ccd3', accent: '#d97757', rim: '#ffffff' },
+  gpt: { label: 'GPT (liquid chrome)', base: '#5d6670', accent: '#19c37d', rim: '#e8f1f8' },
 }
 
 // Cymatic styles, in menu order. Values are stored, so existing ones keep

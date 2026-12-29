@@ -24,15 +24,12 @@ thinks, speaks and listens in step with a local Hermes Agent:
   Sand piles grains on the nodal lines while loose grains hop; Plasma draws
   flowing, softly flickering filaments; Mixed drifts at random between all of
   them, with a ripple from the mouth now and then.
-- **Skins:** three translucent "glass" skins (Hermes, Claude, GPT) that show
-  the brain, and two opaque human skins (male and female) with brows, lips and
-  human eyes. The cymatics play on every skin; behind a human skin the brain
-  is hidden but keeps firing.
-- **Show brain:** hide the brain on a glass skin. Neurons still fire, light the
+- **Skins:** three translucent skins (Hermes, Claude, GPT) that show the brain.
+- **Show brain:** turn it off to hide the brain. Neurons still fire, light the
   skin and drive the cymatics.
 - **Eyes:** Defined cuts a crisp edge at the lids with a thin lid line and a
-  soft socket shade; Soft fades the eye into the face, so on glass skins only
-  the glowing iris stays.
+  soft socket shade; Soft fades the eye into the face, so only the
+  glowing iris stays.
 - **Face edges:** Solid keeps the face's outline; Cymatic dissolves the border
   into moving nodal lines and ripples, so the edge of the face is the pattern.
 - **Mouth:** shaped per letter of each spoken word (open, spread, rounded).
@@ -237,6 +234,8 @@ for its small `onnxruntime-common` package. cymface runs models in the browser,
 and the real one can't be installed on Android.
 
 ## Credits
+
+Created by Sean Rugge.
 
 Face mesh: MediaPipe canonical face model, Apache 2.0
 (`src/assets/mesh/LICENSE-MEDIAPIPE`). Speech: Kokoro-82M (Apache 2.0) via

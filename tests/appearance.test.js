@@ -20,15 +20,9 @@ describe('face outline (for cymatic edges)', () => {
 })
 
 describe('appearance settings', () => {
-  it('has male and female human skins with the colors the shader needs', () => {
-    for (const id of ['humanM', 'humanF']) {
-      const k = SKINS[id]
-      expect(k.kind).toBe('human')
-      for (const c of ['base', 'rim', 'lips', 'brows', 'iris']) expect(k[c]).toMatch(/^#[0-9a-f]{6}$/i)
-      expect(Math.abs(k.morph)).toBe(1)
-    }
-    expect(SKINS.humanM.morph).toBe(-SKINS.humanF.morph)
-    expect(['hermes', 'claude', 'gpt'].every((id) => SKINS[id].kind === 'glass')).toBe(true)
+  it('offers only the translucent skins, each with the colors the shader needs', () => {
+    expect(Object.keys(SKINS)).toEqual(['hermes', 'claude', 'gpt'])
+    for (const k of Object.values(SKINS)) for (const c of ['base', 'rim']) expect(k[c]).toMatch(/^#[0-9a-f]{6}$/i)
   })
   it('shows the brain and solid edges by default, and both are settable', () => {
     const store = createFaceStore()

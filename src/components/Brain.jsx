@@ -6,7 +6,7 @@ import * as THREE from 'three'
 import { buildBrain, buildBrainShell, PulseBank, REGIONS, REGION_IDS } from '../lib/brain.js'
 import { NeuralSim } from '../lib/neural.js'
 import { drive } from '../lib/drive.js'
-import { faceStore, SKINS } from '../store/useFaceStore.js'
+import { faceStore } from '../store/useFaceStore.js'
 import { brainPointVS, brainPointFS, brainLineVS, brainLineFS, brainShellVS, brainShellFS } from '../shaders/FaceShader.js'
 
 const reducedMotion = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -108,12 +108,11 @@ export default function Brain({ facePositions }) {
   useFrame((_, rawDt) => {
     const dt = Math.min(rawDt, 0.05)
     const now = performance.now() / 1000
-    const { state, showBrain, skin } = faceStore.getState()
-    // Shown only when turned on and the skin is see-through. Fades rather than
+    const { state, showBrain } = faceStore.getState()
+    // Shown only when turned on. Fades rather than
     // popping; once invisible it isn't drawn, but neurons keep firing and still
     // light the skin and drive the cymatics.
-    const wantBrain = showBrain && (SKINS[skin]?.kind ?? 'glass') !== 'human'
-    mats.vis.value += ((wantBrain ? 1 : 0) - mats.vis.value) * (1 - Math.exp(-5 * dt))
+    mats.vis.value += ((showBrain ? 1 : 0) - mats.vis.value) * (1 - Math.exp(-5 * dt))
     if (group.current) group.current.visible = mats.vis.value > 0.01
     const b = built
     const { sim, net } = b
