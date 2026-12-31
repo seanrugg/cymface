@@ -24,7 +24,8 @@ thinks, speaks and listens in step with a local Hermes Agent:
   Sand piles grains on the nodal lines while loose grains hop; Plasma draws
   flowing, softly flickering filaments; Mixed drifts at random between all of
   them, with a ripple from the mouth now and then.
-- **Skins:** three translucent skins (Hermes, Claude, GPT) that show the brain.
+- **Skins:** three translucent skins (Obsidian and gold, Frosted glass, Liquid
+  chrome) that show the brain.
 - **Show brain:** turn it off to hide the brain. Neurons still fire, light the
   skin and drive the cymatics.
 - **Eyes:** Defined cuts a crisp edge at the lids with a thin lid line and a

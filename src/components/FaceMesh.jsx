@@ -85,7 +85,7 @@ export default function FaceMesh() {
     const { state, skin, cymaticStyle, tone, toneAt, edges, eyes } = faceStore.getState()
     const a = anim.current
     const u = uniforms
-    const sk = SKINS[skin] ?? SKINS.hermes
+    const sk = SKINS[skin] ?? SKINS.obsidian
 
     // --- Mood: the spoken sentence's tone, held briefly after speaking; otherwise the working state.
     const toneLive = state === 'speaking' || (state === 'idle' && now - toneAt / 1000 < TONE_HOLD)

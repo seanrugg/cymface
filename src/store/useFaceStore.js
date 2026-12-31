@@ -3,11 +3,11 @@ import { useStore } from 'zustand'
 
 export const STATES = ['idle', 'listening', 'thinking', 'speaking']
 
-// Translucent skins: the brain shows through.
+// Translucent skins, named for the material they look like: the brain shows through.
 export const SKINS = {
-  hermes: { label: 'Hermes (obsidian / gold)', base: '#14110c', accent: '#d4a843', rim: '#f2d27a' },
-  claude: { label: 'Claude (frosted glass)', base: '#c9ccd3', accent: '#d97757', rim: '#ffffff' },
-  gpt: { label: 'GPT (liquid chrome)', base: '#5d6670', accent: '#19c37d', rim: '#e8f1f8' },
+  obsidian: { label: 'Obsidian and gold', base: '#14110c', rim: '#f2d27a' },
+  frosted: { label: 'Frosted glass', base: '#c9ccd3', rim: '#ffffff' },
+  chrome: { label: 'Liquid chrome', base: '#5d6670', rim: '#e8f1f8' },
 }
 
 // Cymatic styles, in menu order. Values are stored, so existing ones keep
@@ -73,7 +73,7 @@ export function createFaceStore(initial = {}) {
     streamingText: '', // full reply so far, for the transcript
     transcript: [], // [{ role: 'user' | 'assistant', text }]
     error: '',
-    skin: 'hermes',
+    skin: 'obsidian',
     cymaticStyle: 0, // see STYLES
     showBrain: true, // draw the brain (it keeps firing and lighting the skin either way)
     edges: 'solid', // see EDGES
