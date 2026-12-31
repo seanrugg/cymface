@@ -610,7 +610,7 @@ export default function App() {
         <Section
           id="appearance"
           title="Appearance"
-          summary={`${(SKINS[s.skin]?.label ?? '').replace(/ \(.*\)$/, '')} · ${STYLES.find((st) => st.id === s.cymaticStyle)?.label ?? ''}`}
+          summary={`${SKINS[s.skin]?.label ?? ''} · ${STYLES.find((st) => st.id === s.cymaticStyle)?.label ?? ''}`}
         >
           <label>
             Skin

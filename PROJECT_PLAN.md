@@ -7,7 +7,7 @@ Cymface is a 3D front end for Hermes Agent. It turns agent states (idle, listeni
 - **Neural integration:** synaptic filaments that light up while the agent thinks.
 - **Cymatic resonance:** sound-driven displacement of the face surface.
 - **State color:** a clear color per state (not a claim about emotion science).
-- **Model identity:** distinct skins per model.
+- **Skins:** a choice of materials, not tied to any AI model.
 
 ## Status (verified 2026-12-09)
 
@@ -32,7 +32,7 @@ reflect what is now implemented and tested.
 ### Phase 3: Neural & Cymatic Design — done (first pass)
 - [x] Synaptic flow filaments with traveling packets (stronger while thinking).
 - [x] Cymatic displacement along the surface normal: fluid, crystalline, mixed.
-- [x] State colors and three skins (Hermes, Claude, GPT).
+- [x] State colors and three skins (Obsidian and gold, Frosted glass, Liquid chrome).
 - [ ] Painted face texture on the mesh UVs (per the research note's Level 1).
 
 ### Phase 4: Integration & Polishing — pending

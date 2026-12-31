@@ -21,7 +21,7 @@ describe('face outline (for cymatic edges)', () => {
 
 describe('appearance settings', () => {
   it('offers only the translucent skins, each with the colors the shader needs', () => {
-    expect(Object.keys(SKINS)).toEqual(['hermes', 'claude', 'gpt'])
+    expect(Object.keys(SKINS)).toEqual(['obsidian', 'frosted', 'chrome'])
     for (const k of Object.values(SKINS)) for (const c of ['base', 'rim']) expect(k[c]).toMatch(/^#[0-9a-f]{6}$/i)
   })
   it('shows the brain and solid edges by default, and both are settable', () => {
