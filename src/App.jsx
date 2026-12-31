@@ -23,7 +23,7 @@ const speechDevice = (setting) => (setting === 'auto' && SAFARI ? 'cpu' : settin
 const SAVED = ['showCaptions', 'skin', 'cymaticStyle', 'showBrain', 'edges', 'eyes', 'tts', 'engine', 'kokoroVoice', 'speed', 'systemVoice', 'voiceDevice']
 try {
   const saved = JSON.parse(localStorage.getItem('cymface.settings') || '{}')
-  faceStore.getState().set(Object.fromEntries(Object.entries(saved).filter(([k]) => SAVED.includes(k))))
+  faceStore.getState().set(Object.fromEntries(Object.entries(saved).filter(([k, v]) => SAVED.includes(k) && (k !== 'skin' || Object.hasOwn(SKINS, v)))))
 } catch {
   // storage unavailable; use defaults
 }
@@ -656,16 +656,13 @@ export default function App() {
             <label className="check">
               <input
                 type="checkbox"
-                checked={s.showBrain && SKINS[s.skin]?.kind !== 'human'}
-                disabled={SKINS[s.skin]?.kind === 'human'}
+                checked={s.showBrain}
                 onChange={(e) => s.set({ showBrain: e.target.checked })}
               />
               Show brain
             </label>
             <Info label="About Show brain">
-              {SKINS[s.skin]?.kind === 'human'
-                ? 'Hidden behind this skin. Neurons still fire and drive the cymatics.'
-                : 'Neurons fire and drive the cymatics whether or not the brain is shown.'}
+              Neurons fire and drive the cymatics whether or not the brain is shown.
             </Info>
           </span>
         </Section>

@@ -61,7 +61,7 @@ export default function FaceMesh() {
     const mat = new THREE.ShaderMaterial({
       uniforms: {
         uJaw: uniforms.uJaw, uBlink: uniforms.uBlink, uWide: uniforms.uWide, uRound: uniforms.uRound,
-        uSmile: uniforms.uSmile, uBrow: uniforms.uBrow, uConcern: uniforms.uConcern, uMorph: uniforms.uMorph,
+        uSmile: uniforms.uSmile, uBrow: uniforms.uBrow, uConcern: uniforms.uConcern,
         uStateColor: uniforms.uStateColor, uLevel: uniforms.uLevel,
       },
       vertexShader: cavityVS,
@@ -246,18 +246,6 @@ export default function FaceMesh() {
     const mix = 1 - Math.exp(-4 * dt)
     u.uBase.value.lerp(tmpColor.set(sk.base), mix)
     u.uRim.value.lerp(tmpColor.set(sk.rim), mix)
-    // Human skins: blend in over ~half a second so a switch reads as a change, not a cut.
-    const human = sk.kind === 'human'
-    u.uHuman.value = damp(u.uHuman.value, human ? 1 : 0, 5, dt)
-    u.uMorph.value = damp(u.uMorph.value, sk.morph ?? 0, 4, dt)
-    if (human) {
-      u.uLips.value.lerp(tmpColor.set(sk.lips), mix)
-      u.uBrows.value.lerp(tmpColor.set(sk.brows), mix)
-      u.uIris.value.lerp(tmpColor.set(sk.iris), mix)
-      u.uBlush.value = damp(u.uBlush.value, sk.blush, 4, dt)
-      u.uStubble.value = damp(u.uStubble.value, sk.stubble, 4, dt)
-      u.uLiner.value = damp(u.uLiner.value, sk.liner, 4, dt)
-    }
     u.uEdgeMode.value = damp(u.uEdgeMode.value, edges === 'cymatic' ? 1 : 0, 4, dt)
     u.uEyeEdge.value = damp(u.uEyeEdge.value, eyes === 'soft' ? 0 : 1, 4, dt)
     u.uStateColor.value.lerp(tmpColor.set(color), 1 - Math.exp(-3 * dt))
