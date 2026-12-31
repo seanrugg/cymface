@@ -23,6 +23,6 @@
   </g>
   <g fill="#35c8ff"><circle cx="23" cy="27" r="3.9"/><circle cx="41" cy="27" r="3.9"/></g>
   <g fill="#08080e"><circle cx="23" cy="27" r="1.5"/><circle cx="41" cy="27" r="1.5"/></g>
-  <path d="M23 45Q28.5 40.5 32 42.5Q35.5 40.5 41 45Q32 51.5 23 45Z" fill="#e3b84f"/>
-  <path d="M24.5 45Q32 46.5 39.5 45" fill="none" stroke="#6b4a12" stroke-width="1"/>
+  <path d="M25.5 45Q29.5 42 32 43.2Q34.5 42 38.5 45Q32 49 25.5 45Z" fill="#35c8ff"/>
+  <path d="M27 45Q32 45.8 37 45" fill="none" stroke="#0a1030" stroke-width=".8"/>
 </svg>
